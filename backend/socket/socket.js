@@ -1,0 +1,788 @@
+
+
+const { Server } = require("socket.io");
+const mongoose = require("mongoose");
+
+const Message = require("../module/message");
+const User = require("../module/user");
+const Group = require("../module/group");
+const GroupMessage = require("../module/groupMessage");
+
+const groupSocketHandler = require("./groupSocket");
+
+let io;
+
+const onlineUsers = new Map();
+const socketUsers = new Map();
+const activeCalls = new Map();
+
+function getOnlineUsers() {
+  return Array.from(onlineUsers.keys());
+}
+
+function broadcastOnlineUsers() {
+  if (io) {
+    io.emit("online-users", getOnlineUsers());
+  }
+}
+
+function isValidId(id) {
+  return mongoose.Types.ObjectId.isValid(String(id || ""));
+}
+
+function getRoomId(userId, receiverId) {
+  return [String(userId), String(receiverId)]
+    .sort()
+    .join("-");
+}
+
+
+
+// Send status update to all sender devices / tabs
+function notifySender(message, status) {
+    // const senderId = String(message.senderId);
+    const senderSockets = onlineUsers.get(String(message.senderId));
+
+    if (!senderSockets) return;
+
+    for (const socketId of senderSockets) {
+        io.to(socketId).emit("message-status", {
+            messageId: String(message._id),
+            status,
+            readAt: message.readAt || null
+        });
+    }
+}
+
+// Mark one message as delivered
+async function markDelivered(messageId, receiverId) {
+    if (!isValidId(messageId) || !isValidId(receiverId)) return;
+
+    const message = await Message.findOneAndUpdate({
+        _id: messageId, receiverId: receiverId, status: "sent"
+    }, {
+        $set: {
+            status: "delivered"
+        }
+    }, { new: true });
+    if (!message) return;
+    // if (String(message.receiverId) !== String(receiverId)) return;
+    // if (["read","delivered"].includes(message.status)) {
+    //     return;
+    // }
+
+    // message.status = "delivered";
+    // await message.save();
+
+    notifySender(message, "delivered");
+}
+
+// Mark one message as read
+async function markRead(messageId, receiverId) {
+    if (!isValidId(messageId)) return;
+    const message = await Message.findById(messageId);
+    if (!message) return;
+    if (String(message.receiverId) !== String(receiverId)) return;
+    if (message.status === "read") return;
+    message.status = "read";
+    message.readAt = new Date();
+    await message.save();
+    notifySender(message, "read");
+}
+
+// Mark all incoming unread messages in the opened chat as read
+async function markChatRead(senderId, receiverId) {
+    if (!isValidId(senderId) || !isValidId(receiverId)) return;
+    const unreadMessages = await Message.find({
+        senderId,
+        receiverId,
+        status: { $ne: "read" }
+    });
+    if (!unreadMessages.length) return;
+
+    const readAt = new Date();
+
+    await Message.updateMany(
+        {
+            senderId,
+            receiverId,
+            status: { $ne: "read" }
+        },
+        {
+            $set: {
+                status: "read",
+                readAt
+            }
+        }
+    );
+
+    // Notify sender about every message that became read
+    for (const message of unreadMessages) {
+        message.status = "read";
+        message.readAt = readAt;
+
+        notifySender(message, "read");
+    }
+}
+async function updateCallHistory(call, updates) {
+    if (!call?.messageId) return null;
+    const updatedMessage = await Message.findByIdAndUpdate(call.messageId, { $set: updates }, { new: true })
+        .populate("senderId", "name email").populate("receiverId", "name email")
+    if (updatedMessage) {
+        const roomId = getRoomId(call.from, call.to);
+        io.to(roomId).emit("call-history-updated", updatedMessage)
+        io.to(call.from).emit("call-history-updated", updatedMessage)
+        io.to(call.to).emit("call-history-updated", updatedMessage)
+    }
+    return updatedMessage;
+}
+function clearCallTimer(call) {
+    if (call?.timer) {
+        clearTimeout(call.timer);
+        call.timer = null;
+    }
+}
+
+async function finishMissedCall(callId) {
+    const call = activeCalls.get(callId);
+    if (!call || call.acceptedAt) return;
+    clearCallTimer(call);
+    try {
+        await updateCallHistory(call, { callStatus: "missed", callEndedAt: new Date(), callDuration: 0 });
+        io.to(call.from).emit("call-missed", {
+            from: call.to, callId
+        })
+        io.to(call.to).emit("call-ended", {
+            from: call.from, callId, reason: "missed"
+        })
+        activeCalls.delete(callId)
+    } catch (err) {
+        console.error("Misssed call error", err);
+
+    }
+}
+
+function initializeSocket(server) {
+    io = new Server(server, {
+        cors: {
+            origin: [
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+                "http://192.168.1.10:3000"
+            ],
+            methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+            credentials: true
+        }
+    });
+
+
+
+      
+  io.on("connection", (socket) => {
+    console.log("Socket connected:", socket.id);
+
+    // Register group chat and group voice-call events once.
+    groupSocketHandler({
+      io,
+      socket,
+      group: Group,
+      groupMessage: GroupMessage,
+    });
+
+
+socket.on("join", async (userId, ack) => {
+  try {
+    const id =
+      typeof userId === "object"
+        ? String(userId?._id || userId?.userId || userId?.id || "")
+        : String(userId || "");
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return ack?.({
+        success: false,
+        message: "Invalid user ID",
+      });
+    }
+
+    // IMPORTANT: Store authenticated socket identity
+    socket.userId = id;
+    socket.data.userId = id;
+
+    // IMPORTANT: Personal room for incoming calls
+    await socket.join(id);
+
+    console.log("USER JOINED SOCKET:", {
+      userId: id,
+      socketId: socket.id,
+      rooms: [...socket.rooms],
+    });
+
+    // IMPORTANT: Frontend waits for this acknowledgement
+    return ack?.({
+      success: true,
+      userId: id,
+      socketId: socket.id,
+    });
+
+  } catch (error) {
+    console.error("Socket join error:", error);
+
+    return ack?.({
+      success: false,
+      message: error.message || "Socket join failed",
+    });
+  }
+});
+
+    // Keep your existing private chat, message, typing,
+    // delivery, read receipt, and one-to-one call handlers here.
+
+    socket.on("disconnect", async () => {
+      try {
+        const userId = socketUsers.get(socket.id);
+        if (!userId) return;
+
+        socketUsers.delete(socket.id);
+
+        const userSockets = onlineUsers.get(userId);
+        userSockets?.delete(socket.id);
+
+        if (userSockets?.size) return;
+
+        onlineUsers.delete(userId);
+
+        const lastSeen = new Date();
+
+        await User.findByIdAndUpdate(userId, {
+          $set: {
+            isOnline: false,
+            lastSeen,
+          },
+        });
+
+        io.emit("user-status", {
+          userId,
+          isOnline: false,
+          lastSeen,
+        });
+
+        broadcastOnlineUsers();
+      } catch (error) {
+        console.error("Disconnect error:", error);
+      }
+    });
+  
+
+
+        // JOIN PRIVATE CHAT
+        socket.on("join-chat", async ({ userId, receiverId } = {}) => {
+            try {
+                if (
+                    !socket.userId ||
+                    String(userId) !== socket.userId ||
+                    !isValidId(receiverId)
+                ) return;
+
+                const roomId = getRoomId(userId, receiverId);
+                socket.join(roomId);
+                console.log("Joined chat:", roomId);
+                // When the receiver opens this chat, mark messages
+                // received from the other user as read.
+                await markChatRead(
+                    String(receiverId),
+                    String(userId)
+                );
+
+            } catch (error) {
+                console.error("Join chat error:", error);
+            }
+        });
+
+
+        // SEND MESSAGE THROUGH SOCKET
+
+
+        socket.on("send-message", async (data = {}) => {
+            try {
+                const { senderId, receiverId, text } = data;
+
+                if (
+                    String(senderId) !== socket.userId ||
+                    !isValidId(receiverId) ||
+                    !text?.trim()
+                ) {
+                    return socket.emit("message-error", {
+                        message: "Invalid message data"
+                    });
+                }
+
+                const message = await Message.create({
+                    senderId,
+                    receiverId,
+                    text: text.trim(),
+                    status: "sent"
+                });
+
+                const savedMessage = await Message.findById(message._id)
+                    .populate("senderId", "name email")
+                    .populate("receiverId", "name email");
+
+                // const roomId = getRoomId(senderId, receiverId);
+                // send message to all devics of sender and receiver
+                io.to(String(senderId)).to(String(receiverId)).emit("receive-message", savedMessage);
+
+                socket.emit("message-status", {
+                    messageId: String(message._id),
+                    status: "sent"
+                });
+
+                const receiverSockets = onlineUsers.get(String(receiverId));
+
+                if (receiverSockets) {
+                    for (const socketId of receiverSockets) {
+                        io.to(socketId).emit("new-message-notification", {
+                            messageId: String(message._id),
+                            senderId: String(senderId)
+                        });
+                    }
+                }
+
+            } catch (error) {
+                console.error("Send message error:", error);
+
+                socket.emit("message-error", {
+                    message: "Message could not be sent"
+                });
+            }
+        });
+        // MESSAGE DELIVERED
+        socket.on("message-delivered", async ({ messageId } = {}) => {
+            try {
+                if (!socket.userId) return;
+
+                await markDelivered(messageId, socket.userId);
+
+            } catch (error) {
+                console.error("Delivered error:", error);
+            }
+        });
+        // MESSAGE READ / BLUE TICKS
+        socket.on("message-read", async ({ messageId } = {}) => {
+            try {
+                if (!socket.userId) return;
+
+                await markRead(messageId, socket.userId);
+
+            } catch (error) {
+                console.error("Read error:", error);
+            }
+        });
+
+        // Optional event: mark all messages in a conversation as read
+        socket.on("mark-chat-read", async ({ senderId } = {}) => {
+            try {
+                if (
+                    !socket.userId ||
+                    !isValidId(senderId)
+                ) return;
+
+                await markChatRead(senderId, socket.userId);
+
+            } catch (error) {
+                console.error("Mark chat read error:", error);
+            }
+        });
+
+
+        // TYPING
+
+
+        socket.on("typing", ({ userId, receiverId } = {}) => {
+            if (
+                String(userId) !== socket.userId ||
+                !isValidId(receiverId)
+            ) return;
+
+            const roomId = getRoomId(userId, receiverId);
+
+            socket.to(roomId).emit("typing", {
+                userId: String(userId)
+            });
+        });
+
+        socket.on("stop-typing", ({ userId, receiverId } = {}) => {
+            if (
+                String(userId) !== socket.userId ||
+                !isValidId(receiverId)
+            ) return;
+
+            const roomId = getRoomId(userId, receiverId);
+
+            socket.to(roomId).emit("stop-typing", {
+                userId: String(userId)
+            });
+        });
+
+
+        // VOICE CALL + VIDEO CALL SIGNALING
+
+        // const updateCallHistory = async (call, updates) => {
+        //     const updatedMessage = await Message.findByIdAndUpdate(call.messageId, { $set: updates }, { new: true })
+        //         .populate("senderId", "name email").populate("receiverId", "name email")
+        //     if (updatedMessage) {
+        //         const roomId = getRoomId(call.from, call.to)
+        //         io.to(roomId).emit("call-history-updated", updatedMessage)
+        //     }
+        //     return updatedMessage;
+        // }
+
+
+        socket.on("call-user", async (data = {}) => {
+            try {
+                const { to, callId, callType, callerName } = data;
+                const from = String(socket.data.userId || socket.userId || "")
+
+                if (
+                    !from ||
+                    !isValidId(from) ||
+                    !isValidId(to) ||
+                    !callId ||
+                    !["audio", "video"].includes(callType) ||
+                    from === String(to)
+                ) {
+                    socket.emit("call-error", {
+                        message: "Invalid call information"
+                    });
+                    return;
+                }
+
+                if (activeCalls.has(callId)) {
+                    socket.emit("call-error", {
+                        message: "This call is already active"
+                    });
+                    return;
+                }
+
+                // Check receiver online
+                const receiverSockets = onlineUsers.get(String(to));
+
+                if (!receiverSockets || receiverSockets.size === 0) {
+                    socket.emit("call-missed", {
+                        from: String(to),
+                        callId,
+                        message: "User is offline"
+                    });
+                    return;
+                }
+
+                // Save call history
+                const callMessage = await Message.create({
+                    senderId: from,
+                    receiverId: to,
+                    text: callType === "video" ? "Video call" : "Voice Call",
+                    messageType: "call",
+                    callId,
+                    callType,
+                    callStatus: "ringing",
+                    callDuration: 0,
+                    callStartedAt: new Date(),
+                    callAnsweredAt: null,
+                    callEndedAt: null,
+                    status: "sent"
+                });
+
+                const call = {
+                    callId,
+                    messageId: callMessage._id,
+                    from: String(from),
+                    to: String(to),
+                    callType,
+                    status: "ringing",
+                    startedAt: new Date(),
+                    acceptedAt: null,
+                    timer: null
+                };
+
+                activeCalls.set(callId, call);
+
+                const savedMessage = await Message.findById(callMessage._id)
+                    .populate("senderId", "name email")
+                    .populate("receiverId", "name email");
+
+                // Send incoming call to receiver's personal room
+                io.to(String(to)).emit("incoming-call", {
+                    from: String(from),
+                    to: String(to),
+                    callId,
+                    callType,
+                    callerName: callerName || "Unknown User",
+                    messageId: String(callMessage._id)
+                });
+
+                // Send call history to chat room
+                const roomId = getRoomId(from, to);
+                io.to(roomId).emit("receive-message", savedMessage);
+
+                call.timer = setTimeout(() => {
+                    finishMissedCall(callId);
+                }, 45000);
+
+                console.log("Outgoing call:", {
+                    from,
+                    to,
+                    callId,
+                    callType,
+                    receiverSocketCount: receiverSockets.size
+                });
+
+            } catch (err) {
+                console.error("Call start error:", err);
+
+                socket.emit("call-error", {
+                    message: "Unable to start call"
+                });
+            }
+        });
+
+        socket.on("accept-call", ({ to, callId }) => {
+            const userId = String(socket.data.userId || socket.userId || "");
+            const call = activeCalls.get(String(callId));
+
+            if (!call || String(call.to) !== userId) {
+                console.log("Invalid accept-call request:", userId, callId);
+                return;
+            }
+
+            call.status = "accepted";
+
+            console.log("CALL ACCEPTED:", callId);
+
+            // Notify PC (caller)
+            io.to(String(call.from)).emit("call-accepted", {
+                from: String(call.to),
+                callId
+            });
+        });
+
+        socket.on("reject-call", ({ to, callId }) => {
+            const userId = String(socket.data.userId || socket.userId || "");
+            const call = activeCalls.get(String(callId));
+
+            if (!call || String(call.to) !== userId) {
+                console.log("Invalid reject-call request:", userId, callId);
+                return;
+            }
+
+            call.status = "rejected";
+
+            console.log("CALL REJECTED:", callId);
+
+            // Notify PC (caller)
+            io.to(String(call.from)).emit("call-rejected", {
+                from: String(call.to),
+                callId
+            });
+
+            activeCalls.delete(String(callId));
+        });
+
+
+        // socket.on("accept-call", async (data = {}) => {
+        //     try {
+        //         const { to, callId } = data;
+        //         const call = activeCalls.get(callId);
+        //         if (!socket.userId || !call || String(call.to) !== String(socket.userId) || String(call.from) !== String(to)) return;
+        //         // if (call.timer) {
+        //         //     clearTimeout(call.timer); call.timer = null;
+        //         // }
+        //         clearCallTimer(call);
+        //         call.acceptedAt = new Date();
+        //         await updateCallHistory(call, {
+        //             callStatus: "accepted", callAnsweredAt: call.acceptedAt
+        //         })
+
+        //         io.to(call.from).emit("call-accepted", {
+        //             from: socket.userId,
+        //             callId
+        //         });
+        //         console.log("call accepeted",callId);
+
+        //     } catch (err) {
+        //         console.error("accept call err", err);
+        //     }
+        // });
+
+        // socket.on("reject-call", async (data = {}) => {
+        //     try {
+
+
+        //         const { to, callId } = data;
+        //         const call = activeCalls.get(callId);
+        //         if (!socket.userId || !call || String(to) !== String(socket.userId) || String(from) !== String(to) || call.acceptedAt) return;
+        //         // if (call.timer) clearTimeout(call.timer);
+        //         clearCallTimer(call)
+        //         await updateCallHistory(call, {
+        //             callStatus: "rejected", callEndedAt: new Date(),callDuration:0
+        //         })
+        //         io.to(call.from).emit("call-rejected", {
+        //             from: String(socket.userId),
+        //             callId
+        //         });
+        //         io.to(call.to).emit("call-rejected-confirmed",{
+        //             from:STring(call.from),callId
+        //         })
+        //         activeCalls.delete(callId);
+        //     } catch (err) {
+        //         console.error("reject call error", err);
+
+        //     }
+        // });
+
+        socket.on("webrtc-offer", (data = {}) => {
+
+            const { to, offer, callId } = data;
+            const call = activeCalls.get(callId)
+
+            if (!socket.userId || !call || !offer || String(call.from) !== String(socket.userId) || String(call.to) !== String(to)) return;
+
+            io.to(String(to)).emit("webrtc-offer", {
+                from: String(socket.userId),
+                offer,
+                callId
+            });
+
+        });
+
+        socket.on("webrtc-answer", (data = {}) => {
+            const { to, answer, callId } = data;
+            const call = activeCalls.get(callId);
+            if (!socket.userId || !call || !answer || String(call.to) !== String(socket.userId) || String(call.from) !== String(to)) return;
+
+            io.to(String(to)).emit("webrtc-answer", {
+                from: socket.userId,
+                answer,
+                callId
+            });
+        });
+
+        socket.on("webrtc-ice-candidate", (data = {}) => {
+            const { to, candidate, callId } = data;
+            const call = activeCalls.get(callId)
+            if (!socket.userId || !call || !candidate || !isValidId(to) || !call.acceptedAt) return;
+            const isCaller = String(call.from) === String(socket.userId);
+            const isReceiver = String(call.to) === String(socket.userId);
+            if (!isCaller && !isReceiver) return;
+            const expectdPeer = isCaller ? call.to : call.from;
+            if (String(to) !== String(expectdPeer)) return;
+            io.to(String(to)).emit("webrtc-ice-candidate", {
+                from: socket.userId,
+                candidate,
+                callId
+            });
+        });
+
+        socket.on("end-call", async (data = {}) => {
+            try {
+                const { to, callId } = data;
+                const call = activeCalls.get(callId);
+
+                if (!socket.userId || !call) return;
+                const isCaller = String(call.from) === String(socket.userId);
+                const isReceiver = String(call.to) === String(socket.userId)
+                if (!isCaller && !isReceiver) return;
+                const expectedPeer = isCaller ? call.to : call.from;
+                if (String(to) !== String(expectedPeer)) return;
+                clearCallTimer(call);
+                // if (String(to) !== (isCaller ? call.to : call.from)) return;
+                // if (call.timer) clearTimeout(call.timer);
+                const endedAt = new Date();
+                const duration = call.acceptedAt ? Math.max(0, Math.floor((endedAt.getTime() - call.acceptedAt.getTime()) / 1000)) : 0
+                await updateCallHistory(call, {
+                    callStatus: call.acceptedAt ? "completed" : "cancelled",
+                    callDuration: duration,
+                    callEndedAt: endedAt
+                });
+
+                //  await updateCallHistory(call,{
+                //     callStatus:call.acceptedAt ? "completed" :"cancelled",callDuration:duration,callEndedAt:endedAt
+                //  })
+                io.to(String(to)).emit("call-ended", {
+                    from: socket.userId,
+                    callId
+                });
+                activeCalls.delete(callId);
+                console.log("call ended", callId);
+
+            } catch (err) {
+                console.error("end call error", err);
+
+            }
+        });
+
+
+        // DISCONNECT / OFFLINE
+
+
+        socket.on("disconnect", async () => {
+            try {
+                const userId = socketUsers.get(socket.id);
+
+                if (!userId) return;
+
+                socketUsers.delete(socket.id);
+
+                const userSockets = onlineUsers.get(userId);
+
+                if (userSockets) {
+                    userSockets.delete(socket.id);
+                }
+
+                // Another tab/device is still connected
+                if (userSockets && userSockets.size > 0) {
+                    return;
+                }
+
+                onlineUsers.delete(userId);
+
+                const lastSeen = new Date();
+
+                await User.findByIdAndUpdate(userId, {
+                    $set: {
+                        isOnline: false,
+                        lastSeen
+                    }
+                });
+
+                io.emit("user-status", {
+                    userId,
+                    isOnline: false,
+                    lastSeen
+                });
+
+                broadcastOnlineUsers();
+
+                console.log("User offline:", userId);
+
+            } catch (error) {
+                console.error("Disconnect error:", error);
+            }
+        });
+    });
+
+    return io;
+}
+
+
+function getIO() {
+  if (!io) {
+    throw new Error("Socket.IO not initialized");
+  }
+
+  return io;
+}
+
+module.exports = {
+  initializeSocket,
+  getIO,
+  getOnlineUsers,
+};

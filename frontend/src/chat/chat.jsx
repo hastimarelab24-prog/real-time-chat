@@ -1,0 +1,1242 @@
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+
+import { useNavigate, useParams } from "react-router-dom";
+import API from "../services/api";
+import socket from "../services/socket";
+import PrivateCall from "../components/PrivateVoiceCall/videoCall";
+import GroupCall from "../components/groupcall/GroupCall";
+import ChatSidebar from "./ChatSidebar";
+import ChatHeader from "./ChatHeader";
+import MessageList from "./MessageList";
+import MessageInput from "./MessageInput";
+import MessageActionMenu from "./MessageActionMenu";
+import useChatTheme from "../hooks/useChatTheme";
+import useChatMessages from "../hooks/useChatMessages";
+import useChatSocket from "../hooks/useChatSocket";
+import {
+  getId,
+  getSenderId,
+  getMessageId,
+  getMessageText,
+  getAttachment,
+} from "../utils/chatUtils";
+import "../styles/chat.css";
+import "../styles/chat-theme.css";
+import ChatTheme from "./ChatTheme";
+
+const ALLOWED_FILES = [
+  ".pdf",
+  ".doc",
+  ".docx",
+  ".xls",
+  ".xlsx",
+  ".ppt",
+  ".pptx",
+  ".txt",
+  ".zip",
+];
+
+const Chat = () => {
+  const { chatId } = useParams();
+  const navigate = useNavigate();
+
+  const senderId = localStorage.getItem("userId") || "";
+  const currentUserName =
+    localStorage.getItem("username") || "You";
+
+  // CONTACT STATES
+  const [contacts, setContacts] = useState([]);
+  const [receiver, setReceiver] = useState(null);
+
+  // GROUP STATES
+  const [groups, setGroups] = useState([]);
+  const [groupsLoading, setGroupsLoading] = useState(false);
+  const [selectedGroup, setSelectedGroup] = useState(null);
+  const [groupMessages, setGroupMessages] = useState([]);
+  const [groupMessage, setGroupMessage] = useState("");
+  const [groupLoading, setGroupLoading] = useState(false);
+
+  // IMPORTANT: when a group is selected, receiverId stays empty
+  const receiverId = selectedGroup ? "" : chatId || "";
+
+  // OTHER STATES
+  const [contactSearch, setContactSearch] = useState("");
+  const [messageSearch, setMessageSearch] = useState("");
+  const [message, setMessage] = useState("");
+  const [replyingTo, setReplyingTo] = useState(null);
+  const [editingMessage, setEditingMessage] = useState(null);
+  const [selectedMessage, setSelectedMessage] = useState(null);
+  const [showMessageMenu, setShowMessageMenu] = useState(false);
+  const [loadingContacts, setLoadingContacts] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(!chatId);
+  const [selectedImages, setSelectedImages] = useState([]);
+  const [imagePreviews, setImagePreviews] = useState([]);
+  const [selectedFiles, setSelectedFiles] = useState([]);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+
+  const { getTheme, updateTheme } = useChatTheme();
+  const [showTheme, setShowTheme] = useState(false);
+  const theme = getTheme(receiverId);
+
+  const imageInputRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const messageInputRef = useRef(null);
+  const typingTimeoutRef = useRef(null);
+
+  const groupName =
+    selectedGroup?.name ||
+    selectedGroup?.groupName ||
+    selectedGroup?.title ||
+    "Group";
+
+  const groupMembers =
+    selectedGroup?.members ||
+    selectedGroup?.membersIds ||
+    [];
+
+  // Ensure user session exists before using chat/calls
+  useEffect(() => {
+    if (!senderId) {
+      navigate("/login");
+    }
+  }, [senderId, navigate]);
+
+  // PRIVATE CHAT HOOK
+  const {
+    messages,
+    setMessages,
+    loading: loadingMessages,
+    sending,
+    error,
+    setError,
+    fetchMessages,
+    sendMessage,
+    editMessage,
+    deleteMessage,
+    replyToMessage,
+  } = useChatMessages(senderId, receiverId);
+
+  // ADD INCOMING MESSAGE
+  const addIncomingMessage = useCallback(
+    (newMessage) => {
+      if (!newMessage) return;
+      setMessages((previous) => {
+        const newId = getMessageId(newMessage);
+        if (
+          newId &&
+          previous.some((item) => getMessageId(item) === newId)
+        ) {
+          return previous;
+        }
+        return [...previous, newMessage];
+      });
+    },
+    [setMessages]
+  );
+
+  // UPDATE MESSAGE STATUS
+  const updateMessageStatus = useCallback(
+    (data) => {
+      if (!data) return;
+      const messageId = String(
+        data.messageId || data._id || data.id || ""
+      );
+      const status = data.status || data.messageStatus;
+      if (!messageId || !status) return;
+      setMessages((previous) =>
+        previous.map((item) =>
+          getMessageId(item) === messageId
+            ? {
+              ...item,
+              status,
+              messageStatus: status,
+            }
+            : item
+        )
+      );
+    },
+    [setMessages]
+  );
+
+  // DELETE MESSAGE FOR EVERYONE
+  const markMessageDeleted = useCallback(
+    (data) => {
+      if (!data) return;
+      const messageId = String(
+        data.messageId || data._id || data.id || ""
+      );
+      if (!messageId) return;
+      setMessages((previous) =>
+        previous.map((item) =>
+          getMessageId(item) === messageId
+            ? {
+              ...item,
+              isDeleted: true,
+              deletedForEveryone: true,
+              message: "This message was deleted",
+              text: "This message was deleted",
+            }
+            : item
+        )
+      );
+    },
+    [setMessages]
+  );
+
+  // SOCKET HOOK
+  const {
+    onlineUsers,
+    typingUser,
+    isOnline,
+    receiverStatus,
+  } = useChatSocket({
+    senderId,
+    receiverId,
+    addIncomingMessage,
+    updateMessageStatus,
+    markMessageDeleted,
+  });
+
+  // FETCH CONTACTS
+  const fetchContacts = useCallback(async () => {
+    if (!senderId) return;
+    try {
+      setLoadingContacts(true);
+      const response = await API.get("/users");
+      const users =
+        response.data?.users || response.data?.data || [];
+      setContacts(
+        users.filter((user) => getId(user) !== String(senderId))
+      );
+    } catch (err) {
+      console.error("Contacts error:", err);
+      setError("Unable to load contacts.");
+    } finally {
+      setLoadingContacts(false);
+    }
+  }, [senderId, setError]);
+
+  // FETCH GROUPS
+  const fetchGroups = useCallback(async (groupId) => {
+    if (!groupId || !senderId) return;
+
+    try {
+      setGroupsLoading(true);
+      const response = await API.get(`/groups/${groupId}/messages`, {
+        params: { userId: senderId }
+      });
+      const list =
+        response.data?.groups ?? response.data?.data ?? [];
+      setGroups(Array.isArray(list) ? list : []);
+    } catch (err) {
+      console.error(
+        "Fetch groups error:",
+        err.response?.data || err.message
+      );
+      setGroups([]);
+    } finally {
+      setGroupsLoading(false);
+    }
+  }, [senderId]);
+
+  useEffect(() => {
+    fetchGroups();
+  }, [fetchGroups]);
+
+  // FETCH GROUP MESSAGES
+
+  const fetchGroupMessages = useCallback(
+    async (groupId) => {
+      if (!groupId || !senderId) return;
+
+      try {
+        setGroupLoading(true);
+
+        const response = await API.get(
+          `/groups/${groupId}/messages`,
+          {
+            params: { userId: senderId },
+          }
+        );
+
+        console.log("GROUP MESSAGES API:", response.data);
+
+        const messages =
+          response.data?.messages ||
+          response.data?.data?.messages ||
+          response.data?.data ||
+          [];
+
+        const receivedMessages = Array.isArray(response.data?.messages)
+          ? response.data?.messages
+          : [];
+
+        console.log(
+          "GROUP CALL HISTORY:",
+          receivedMessages.filter(
+            (item) => item.messageType === "call"
+          )
+        );
+
+        setGroupMessages(receivedMessages);
+      } catch (err) {
+        console.error(
+          "Fetch group messages error:",
+          err.response?.data || err.message
+        );
+
+        setGroupMessages([]);
+      } finally {
+        setGroupLoading(false);
+      }
+    },
+    [senderId]
+  );
+
+
+  // OPEN GROUP CHAT
+  const handleGroupClick = (group) => {
+    const groupId = group?._id || group?.id || group?.groupId;
+    if (!groupId) {
+      console.error("Group ID missing:", group);
+      return;
+    }
+
+    setSelectedGroup({
+      ...group,
+      _id: String(groupId),
+    });
+
+    setReceiver(null);
+    setMessages([]);
+    setGroupMessages([]);
+    setGroupMessage("");
+    setMessageSearch("");
+    setContactSearch("");
+    setMessage("");
+    setReplyingTo(null);
+    setEditingMessage(null);
+    setIsMobileSidebarOpen(false);
+
+    fetchGroupMessages(String(groupId));
+  };
+
+  // JOIN AND LEAVE GROUP SOCKET ROOM
+  useEffect(() => {
+    const groupId = selectedGroup?._id;
+    if (!groupId) return;
+
+    const selectedId = String(groupId);
+
+    const joinGroup = () => {
+      if (senderId) {
+        socket.emit("join", senderId);
+      }
+      socket.emit("join-group", { groupId: selectedId });
+    };
+
+    if (socket.connected) {
+      joinGroup();
+    } else {
+      socket.once("connect", joinGroup);
+      socket.connect();
+    }
+
+    return () => {
+      socket.off("connect", joinGroup);
+      if (socket.connected) {
+        socket.emit("leave-group", { groupId: selectedId });
+      }
+    };
+  }, [selectedGroup?._id, senderId]);
+
+
+  // RECEIVE GROUP MESSAGES + UPDATE CALL HISTORY
+  useEffect(() => {
+    if (!selectedGroup?._id) return;
+
+    const selectedId = String(selectedGroup._id);
+
+    const handleReceiveGroupMessage = (newMessage) => {
+      if (!newMessage?._id) return;
+
+      const incomingGroupId = String(
+        newMessage?.groupId?._id ||
+        newMessage?.groupId ||
+        newMessage?.group ||
+        ""
+      );
+
+      if (incomingGroupId !== selectedId) return;
+
+      console.log("GROUP MESSAGE RECEIVED:", newMessage);
+      console.log("MESSAGE TYPE:", newMessage.messageType);
+      console.log("CALL STATUS:", newMessage.callStatus);
+
+      setGroupMessages((previous) => {
+        const incomingId = String(newMessage._id);
+
+        const exists = previous.some(
+          (item) => String(item._id) === incomingId
+        );
+
+        let updated;
+
+        if (exists) {
+          // Existing call message: update its status/details
+          updated = previous.map((item) =>
+            String(item._id) === incomingId
+              ? { ...item, ...newMessage }
+              : item
+          );
+        } else {
+          // New message or new call history record
+          updated = [...previous, newMessage];
+        }
+
+        return updated.sort(
+          (a, b) =>
+            new Date(a.createdAt || 0) -
+            new Date(b.createdAt || 0)
+        );
+      });
+
+      const messageSenderId = String(
+        newMessage?.senderId?._id ||
+        newMessage?.senderId ||
+        ""
+      );
+
+      // Call history records should not trigger message delivery events
+      if (
+        messageSenderId !== String(senderId) &&
+        newMessage.messageType !== "call"
+      ) {
+        socket.emit("group-message-delivered", {
+          messageId: newMessage._id,
+        });
+
+        socket.emit("group-message-seen", {
+          messageId: newMessage._id,
+        });
+      }
+    };
+
+    socket.on("receive-group-message", handleReceiveGroupMessage);
+
+    return () => {
+      socket.off("receive-group-message", handleReceiveGroupMessage);
+    };
+  }, [selectedGroup?._id, senderId]);
+
+
+  const handleSendGroupMessage = (e) => {
+    e?.preventDefault();
+    const text = groupMessage.trim();
+    const groupId = selectedGroup?._id;
+
+    if (!groupId) {
+      setError("Please select a group first.");
+      return;
+    }
+    if (!text) return;
+    if (!socket.connected) {
+      setError("Socket disconnected. Reconnecting...");
+      socket.connect();
+      return;
+    }
+
+    socket.emit("send-group-message", {
+      groupId: String(groupId),
+      text,
+    });
+    setGroupMessage("");
+  };
+
+  // FETCH RECEIVER
+  const fetchReceiver = useCallback(async () => {
+    if (!receiverId) {
+      setReceiver(null);
+      return;
+    }
+    try {
+      const response = await API.get(`/users/${receiverId}`);
+      const user =
+        response.data?.user || response.data?.data || response.data;
+      setReceiver(user || null);
+    } catch (err) {
+      console.error("Receiver error:", err);
+      const found = contacts.find(
+        (contact) => getId(contact) === String(receiverId)
+      );
+      setReceiver(found || null);
+    }
+  }, [receiverId, contacts]);
+
+  useEffect(() => {
+    fetchContacts();
+  }, [fetchContacts]);
+
+  useEffect(() => {
+    fetchReceiver();
+  }, [fetchReceiver]);
+
+  // APPLY LIVE SOCKET STATUS TO RECEIVER HEADER
+  useEffect(() => {
+    setReceiver((previous) => {
+      if (!previous) return previous;
+      const nextLastSeen = receiverStatus.lastSeen || previous.lastSeen;
+      if (
+        previous.isOnline === isOnline &&
+        previous.lastSeen === nextLastSeen
+      ) {
+        return previous;
+      }
+      return {
+        ...previous,
+        isOnline,
+        lastSeen: nextLastSeen,
+      };
+    });
+  }, [isOnline, receiverStatus.lastSeen]);
+
+  // MESSAGE SEARCH
+  const safeMessages = Array.isArray(messages) ? messages : [];
+
+  const filteredMessages = safeMessages.filter((item) => {
+    if (!item) return false;
+    const search = (messageSearch || "").toLowerCase().trim();
+    if (!search) return true;
+    const text = (getMessageText(item) || "").toLowerCase();
+    const fileName = (
+      getAttachment(item)?.name || ""
+    ).toLowerCase();
+    const callType = (item.callType || "").toLowerCase();
+    const callStatus = (item.callStatus || "").toLowerCase();
+    return (
+      text.includes(search) ||
+      fileName.includes(search) ||
+      callType.includes(search) ||
+      callStatus.includes(search)
+    );
+  });
+
+  // CONTACT LAST MESSAGE
+  const getContactLastMessage = (contact) => {
+    const contactId = getId(contact);
+    const contactMessages = safeMessages.filter((item) => {
+      if (!item) return false;
+      return (
+        getSenderId(item) === String(contactId) ||
+        getId(item.receiverId?._id || item.receiverId) ===
+        String(contactId)
+      );
+    });
+
+    if (!contactMessages.length) {
+      return "No messages yet";
+    }
+
+    const lastMessage = contactMessages[contactMessages.length - 1];
+    if (lastMessage.deletedForEveryone || lastMessage.isDeleted) {
+      return "🚫 This message was deleted";
+    }
+
+    return (
+      getMessageText(lastMessage) ||
+      getAttachment(lastMessage)?.name ||
+      "Attachment"
+    );
+  };
+
+  const handleContactClick = (contact) => {
+    const contactId = getId(contact);
+    if (!contactId) return;
+
+    if (selectedGroup?._id) {
+      socket.emit("leave-group", {
+        groupId: selectedGroup._id,
+      });
+    }
+
+    setSelectedGroup(null);
+    setGroupMessages([]);
+    setGroupMessage("");
+    setReceiver(null);
+    setIsMobileSidebarOpen(false);
+    setContactSearch("");
+    setMessageSearch("");
+    navigate(`/chat/${contactId}`);
+  };
+
+  // MESSAGE ACTIONS
+  const handleMessageDoubleClick = (item) => {
+    setSelectedMessage(item);
+    setShowMessageMenu(true);
+  };
+
+  const closeMessageMenu = () => {
+    setShowMessageMenu(false);
+    setSelectedMessage(null);
+  };
+
+  const handleReply = (item) => {
+    setReplyingTo(item);
+    setEditingMessage(null);
+    closeMessageMenu();
+    setTimeout(() => {
+      messageInputRef.current?.focus();
+    }, 100);
+  };
+
+  const handleEdit = (item) => {
+    if (
+      getSenderId(item) !== String(senderId) ||
+      item.isDeleted ||
+      item.deletedForEveryone
+    ) {
+      return;
+    }
+    setEditingMessage(item);
+    setReplyingTo(null);
+    setMessage(getMessageText(item));
+    closeMessageMenu();
+    setTimeout(() => {
+      messageInputRef.current?.focus();
+    }, 100);
+  };
+
+  const handleDelete = async (item, deletedForEveryone = false) => {
+    try {
+      await deleteMessage(getMessageId(item), deletedForEveryone);
+      closeMessageMenu();
+    } catch (err) {
+      console.error("Delete message error:", err);
+    }
+  };
+
+  const handleSendMessage = async (event) => {
+    event.preventDefault();
+
+    const text = String(message ?? "").trim();
+    if (!text || !receiverId) return;
+
+    try {
+      if (editingMessage) {
+        await editMessage(getMessageId(editingMessage), text);
+      } else if (replyingTo) {
+        await replyToMessage(getMessageId(replyingTo), text);
+      } else {
+        await sendMessage(text);
+      }
+
+      setMessage("");
+      setReplyingTo(null);
+      setEditingMessage(null);
+
+      await fetchMessages();
+    } catch (err) {
+      console.error("Message submit error:", err);
+    }
+  };
+
+  // TYPING
+  const handleTyping = (value) => {
+    setMessage(value);
+
+    if (!senderId || !receiverId || !socket.connected) return;
+
+    socket.emit("typing", {
+      userId: senderId,
+      receiverId,
+    });
+
+    clearTimeout(typingTimeoutRef.current);
+
+    typingTimeoutRef.current = setTimeout(() => {
+      socket.emit("stop-typing", {
+        userId: senderId,
+        receiverId,
+      });
+    }, 1000);
+  };
+
+  const stopTyping = () => {
+    clearTimeout(typingTimeoutRef.current);
+
+    if (senderId && receiverId && socket.connected) {
+      socket.emit("stop-typing", {
+        userId: senderId,
+        receiverId,
+      });
+    }
+  };
+
+  // SCROLL TO REPLIED MESSAGE
+  const scrollToMessage = (messageId) => {
+    if (!messageId) return;
+
+    const element = document.getElementById(`message-${messageId}`);
+    if (!element) return;
+
+    element.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+
+    element.classList.add("highlight-message");
+
+    setTimeout(() => {
+      element.classList.remove("highlight-message");
+    }, 1800);
+  };
+
+  // IMAGE SELECT & UPLOAD
+  const handleImageSelect = (event) => {
+    const files = Array.from(event.target.files || []);
+    const validFiles = [];
+    const previews = [];
+
+    files.forEach((file) => {
+      if (!file.type.startsWith("image/")) {
+        setError(`${file.name} is not an image.`);
+        return;
+      }
+
+      if (file.size > 5 * 1024 * 1024) {
+        setError(`${file.name} exceeds the 5 MB image limit.`);
+        return;
+      }
+
+      validFiles.push(file);
+      previews.push(URL.createObjectURL(file));
+    });
+
+    setSelectedImages((previous) => [...previous, ...validFiles]);
+    setImagePreviews((previous) => [...previous, ...previews]);
+    event.target.value = "";
+  };
+
+  const handleUploadImages = async () => {
+    if (!selectedImages.length || !senderId || !receiverId) return;
+
+    try {
+      setUploadingImage(true);
+      setError("");
+
+      for (const image of selectedImages) {
+        const formData = new FormData();
+        formData.append("image", image);
+        formData.append("senderId", senderId);
+        formData.append("receiverId", receiverId);
+
+        if (replyingTo) {
+          formData.append("replyTo", getMessageId(replyingTo));
+        }
+
+        const response = await API.post("/messages/upload", formData, {
+          headers: {
+            "Content-Type": "multipart/form-data",
+          },
+        });
+
+        const saved =
+          response.data?.data ||
+          response.data?.message ||
+          response.data;
+
+        if (saved?._id) {
+          setMessages((previous) => {
+            const exists = previous.some(
+              (item) => getMessageId(item) === getMessageId(saved)
+            );
+            return exists ? previous : [...previous, saved];
+          });
+        }
+      }
+
+      imagePreviews.forEach(URL.revokeObjectURL);
+      setSelectedImages([]);
+      setImagePreviews([]);
+      setReplyingTo(null);
+    } catch (err) {
+      console.error("Image upload error:", err);
+      setError(err.response?.data?.message || "Image upload failed.");
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  // FILE SELECT & UPLOAD
+  const handleFileSelect = (event) => {
+    const incomingFiles = Array.from(event.target.files || []);
+    const validFiles = [];
+
+    incomingFiles.forEach((file) => {
+      const extension = `.${file.name.split(".").pop().toLowerCase()}`;
+
+      if (!ALLOWED_FILES.includes(extension)) {
+        setError(`${file.name}: File type is not allowed.`);
+        return;
+      }
+
+      if (file.size > 10 * 1024 * 1024) {
+        setError(`${file.name}: Maximum file size is 10 MB.`);
+        return;
+      }
+
+      validFiles.push(file);
+    });
+
+    setSelectedFiles((previous) =>
+      [...previous, ...validFiles].slice(0, 5)
+    );
+    event.target.value = "";
+  };
+
+  const handleUploadFiles = async () => {
+    if (!selectedFiles.length || !senderId || !receiverId) return;
+
+    try {
+      setUploadingFiles(true);
+      setError("");
+
+      const formData = new FormData();
+      selectedFiles.forEach((file) => {
+        formData.append("files", file);
+      });
+      formData.append("senderId", senderId);
+      formData.append("receiverId", receiverId);
+
+      if (replyingTo) {
+        formData.append("replyTo", getMessageId(replyingTo));
+      }
+
+      const response = await API.post(
+        "/messages/upload-multiple-files",
+        formData,
+        {
+          headers: {
+            "Content-Type": "multipart/form-data",
+          },
+        }
+      );
+
+      const savedMessages =
+        response.data?.data || response.data?.messages || [];
+
+      if (Array.isArray(savedMessages)) {
+        setMessages((previous) => {
+          const existingIds = new Set(previous.map(getMessageId));
+          return [
+            ...previous,
+            ...savedMessages.filter(
+              (item) => !existingIds.has(getMessageId(item))
+            ),
+          ];
+        });
+      } else {
+        await fetchMessages();
+      }
+
+      setSelectedFiles([]);
+      setReplyingTo(null);
+    } catch (err) {
+      console.error("File upload error:", err);
+      setError(err.response?.data?.message || "File upload failed.");
+    } finally {
+      setUploadingFiles(false);
+    }
+  };
+
+  // CLEANUP
+  useEffect(() => {
+    return () => {
+      clearTimeout(typingTimeoutRef.current);
+      imagePreviews.forEach(URL.revokeObjectURL);
+    };
+  }, [imagePreviews]);
+
+  // DELETE GROUP
+  const handleDeleteGroup = async () => {
+    if (!selectedGroup?._id) {
+      setError("Please select a group");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Are you sure you want to permanently delete "${selectedGroup.name}" and all its messages?`
+    );
+    if (!confirmed) return;
+
+    try {
+      const res = await API.delete(`/groups/${selectedGroup._id}`, {
+        data: { userId: senderId },
+      });
+
+      if (res.data?.success) {
+        setGroups((previous) =>
+          previous.filter(
+            (g) => String(g._id) !== String(selectedGroup._id)
+          )
+        );
+        setSelectedGroup(null);
+        setGroupMessages([]);
+        setGroupMessage("");
+        setError("");
+        alert("Group deleted successfully");
+      }
+    } catch (err) {
+      console.error(
+        "Delete group error:",
+        err.response?.data || err.message
+      );
+      setError(err.response?.data?.message || "Unable to delete group");
+    }
+  };
+
+  useEffect(() => {
+    const handleGroupDeleted = (data) => {
+      const deletedGroupId = String(data?.groupId || "");
+      if (!deletedGroupId) return;
+
+      setGroups((previous) =>
+        (Array.isArray(previous) ? previous : []).filter(
+          (group) => String(group?._id) !== deletedGroupId
+        )
+      );
+
+      setSelectedGroup((previous) => {
+        if (String(previous?._id) === deletedGroupId) {
+          setGroupMessages([]);
+          setGroupMessage("");
+          return null;
+        }
+        return previous;
+      });
+    };
+
+    socket.on("group-deleted", handleGroupDeleted);
+
+    return () => {
+      socket.off("group-deleted", handleGroupDeleted);
+    };
+  }, []);
+
+  if (!senderId) {
+    return null;
+  }
+
+  return (
+    <div className="chat-page">
+      {isMobileSidebarOpen && (
+        <div
+          className="mobile-sidebar-overlay"
+          onClick={() => setIsMobileSidebarOpen(false)}
+        />
+      )}
+
+      <div
+        className={`chat-layout ${isMobileSidebarOpen ? "sidebar-open" : ""
+          }`}
+      >
+        <ChatSidebar
+          contacts={contacts}
+          groups={groups}
+          receiverId={receiverId}
+          selectedGroupId={selectedGroup?._id}
+          onlineUsers={onlineUsers}
+          loading={loadingContacts}
+          groupsLoading={groupsLoading}
+          search={contactSearch}
+          setSearch={setContactSearch}
+          getLastMessage={getContactLastMessage}
+          onContactClick={handleContactClick}
+          onGroupClick={handleGroupClick}
+          onRefreshGroups={fetchGroups}
+        />
+
+        <main
+          className={`chat-main ${theme.mode === "dark" ? "dark-theme" : "light-theme"
+            }`}
+        >
+          {selectedGroup ? (
+            <>
+              <ChatHeader
+                isGroup={true}
+                groupName={groupName}
+                groupMembers={groupMembers}
+                receiver={receiver}
+                search={messageSearch}
+                setSearch={setMessageSearch}
+                onOpenSidebar={() => setIsMobileSidebarOpen(true)}
+                theme={theme}
+                onOpenTheme={() => setShowTheme(true)}
+              />
+
+              <GroupCall
+                socket={socket}
+                group={selectedGroup}
+                groupId={selectedGroup._id}
+                currentUserId={senderId}
+                groupName={groupName}
+                members={groupMembers}
+              />
+
+              <button
+                type="button"
+                onClick={handleDeleteGroup}
+                className="delete-group-btn"
+              >
+                Delete Group
+              </button>
+
+              {error && (
+                <div className="chat-error">
+                  <span>{error}</span>
+                  <button
+                    type="button"
+                    onClick={() => setError("")}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
+              <MessageList
+                currentUserName={currentUserName}
+                onMessageDoubleClick={handleMessageDoubleClick}
+                onScrollToMessage={scrollToMessage}
+                messages={groupMessages}
+                loading={groupLoading}
+                senderId={senderId}
+                isGroup={true}
+              />
+
+              <MessageInput
+                message={groupMessage}
+                setMessage={setGroupMessage}
+                onSend={handleSendGroupMessage}
+                sending={false}
+                placeholder="Message to group..."
+                allowedFiles={ALLOWED_FILES}
+                imageInputRef={imageInputRef}
+                fileInputRef={fileInputRef}
+                onImageSelect={handleImageSelect}
+                onFileSelect={handleFileSelect}
+              />
+            </>
+          ) : !receiverId ? (
+            <div className="no-chat-selected">
+              <div className="welcome-icon">💬</div>
+              <h2>Welcome to Real-Time Chat</h2>
+              <p>Select a contact or group to start chatting.</p>
+            </div>
+          ) : (
+            <>
+              <ChatHeader
+                receiver={receiver}
+                isOnline={isOnline}
+                typingUser={typingUser}
+                search={messageSearch}
+                setSearch={setMessageSearch}
+                onOpenSidebar={() => setIsMobileSidebarOpen(true)}
+                theme={theme}
+                onOpenTheme={() => setShowTheme(true)}
+              />
+
+              <PrivateCall
+                socket={socket}
+                currentUser={{
+                  id: senderId,
+                  name: currentUserName,
+                }}
+                receiverId={receiverId}
+                receiverName={receiver?.name || "contact"}
+              />
+
+              {error && (
+                <div className="chat-error">
+                  <span>{error}</span>
+                  <button
+                    type="button"
+                    onClick={() => setError("")}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
+              <MessageList
+                messages={filteredMessages}
+                loading={loadingMessages}
+                senderId={senderId}
+                receiver={receiver}
+                currentUserName={currentUserName}
+                onMessageDoubleClick={handleMessageDoubleClick}
+                onScrollToMessage={scrollToMessage}
+              />
+
+              {imagePreviews.length > 0 && (
+                <div className="selected-attachments">
+                  <strong>Selected images</strong>
+
+                  <div className="selected-image-list">
+                    {imagePreviews.map((preview, index) => (
+                      <div className="selected-image-item" key={preview}>
+                        <img src={preview} alt="Preview" />
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            URL.revokeObjectURL(imagePreviews[index]);
+
+                            setImagePreviews((previous) =>
+                              previous.filter((_, i) => i !== index)
+                            );
+
+                            setSelectedImages((previous) =>
+                              previous.filter((_, i) => i !== index)
+                            );
+                          }}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleUploadImages}
+                    disabled={uploadingImage}
+                  >
+                    {uploadingImage ? "Uploading..." : "Send images"}
+                  </button>
+                </div>
+              )}
+
+              {selectedFiles.length > 0 && (
+                <div className="selected-attachments">
+                  <strong>
+                    Selected files ({selectedFiles.length}/5)
+                  </strong>
+
+                  {selectedFiles.map((file, index) => (
+                    <div
+                      className="selected-file-item"
+                      key={`${file.name}-${index}`}
+                    >
+                      <span>📄 {file.name}</span>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedFiles((previous) =>
+                            previous.filter((_, i) => i !== index)
+                          )
+                        }
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={handleUploadFiles}
+                    disabled={uploadingFiles}
+                  >
+                    {uploadingFiles ? "Uploading..." : "Send files"}
+                  </button>
+                </div>
+              )}
+
+              {replyingTo && (
+                <div className="replying-bar">
+                  <div>
+                    <strong>Replying to message</strong>
+                    <p>
+                      {getMessageText(replyingTo) ||
+                        getAttachment(replyingTo)?.name ||
+                        "Attachment"}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setReplyingTo(null)}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
+              {editingMessage && (
+                <div className="replying-bar editing-bar">
+                  <div>
+                    <strong>Edit message</strong>
+                    <p>{getMessageText(editingMessage)}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMessage(null);
+                      setMessage("");
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
+              <MessageInput
+                message={message}
+                setMessage={handleTyping}
+                onSend={handleSendMessage}
+                sending={sending}
+                editingMessage={editingMessage}
+                onImageSelect={handleImageSelect}
+                onFileSelect={handleFileSelect}
+                imageInputRef={imageInputRef}
+                fileInputRef={fileInputRef}
+                messageInputRef={messageInputRef}
+                onStopTyping={stopTyping}
+              />
+            </>
+          )}
+
+          {showMessageMenu && selectedMessage && (
+            <MessageActionMenu
+              message={selectedMessage}
+              isOwn={getSenderId(selectedMessage) === String(senderId)}
+              onClose={closeMessageMenu}
+              onReply={handleReply}
+              onEdit={handleEdit}
+              onDelete={handleDelete}
+            />
+          )}
+
+          {showTheme && (
+            <ChatTheme
+              theme={theme}
+              onUpdateTheme={(nextTheme) =>
+                updateTheme(receiverId, nextTheme)
+              }
+              onClose={() => setShowTheme(false)}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+};
+
+export default Chat;

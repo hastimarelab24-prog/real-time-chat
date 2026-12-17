@@ -1,0 +1,53 @@
+Sent, Delivered અને Read status
+
+
+
+Online / Offline status અને Last Seen
+
+
+
+Typing indicator
+
+
+
+Reply અને Forward message
+
+
+
+Emoji picker
+
+
+
+Voice message recording
+
+
+
+Image upload અને preview
+
+
+
+Single / Multiple file upload, Open અને Download
+
+
+
+Message edit / delete
+
+
+
+Search અને Chat history
+
+
+
+Unread message count અને notifications
+
+
+
+Pin / Star messages
+
+
+
+Clear chat અને Block / Unblock
+
+
+
+JWT authentication અને Socket security
