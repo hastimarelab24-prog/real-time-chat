@@ -15,6 +15,7 @@ const MessageList = ({
   loading = false,
   senderId,
   receiver,
+  onReact,
   currentUserName,
   onMessageDoubleClick,
   onScrollToMessage,
@@ -55,8 +56,7 @@ const MessageList = ({
 
         const messageId = getMessageId(item);
 
-        const messageDate =
-          item.createdAt || item.updatedAt;
+        const messageDate = item.createdAt || item.updatedAt;
 
         const currentDate = messageDate
           ? new Date(messageDate).toDateString()
@@ -118,15 +118,14 @@ const MessageList = ({
                   currentUserId={senderId}
                   currentUserName={currentUserName}
                   receiver={receiver}
-                  onClick={() =>
-                    onScrollToMessage?.(replyId)
-                  }
+                  onClick={() => onScrollToMessage?.(replyId)}
                 />
               )}
 
               <MessageBubble
                 item={item}
                 senderId={senderId}
+                onReact={onReact}
                 onDoubleClick={onMessageDoubleClick}
                 isGroup={isGroup}
               />

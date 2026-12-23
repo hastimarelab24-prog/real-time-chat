@@ -1,97 +1,159 @@
 
-const mongoose = require("mongoose");
+  // HANDLE PRIVATE AND GROUP MESSAGE REACTIONS
+  const updateMessageReactions = useCallback((data) => {
+    if (!data?.messageId || !Array.isArray(data.reactions)) return;
 
-const Group = require("../module/group");
-const GroupMessage = require("../module/groupMessage");
+    const messageId = String(data.messageId);
 
-const getId = (value) =>
-  String(value?._id || value || "");
-
-const deleteGroup = async (req, res) => {
-  try {
-    const { groupId } = req.params;
-
-    // Prefer the authenticated user ID.
-    // The fallback supports your current userId-based API.
-    const userId =
-      req.user?._id ||
-      req.user?.id ||
-      req.body?.userId ||
-      req.query?.userId;
-
-    if (!mongoose.Types.ObjectId.isValid(groupId)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid group ID",
-      });
-    }
-
-    if (!userId || !mongoose.Types.ObjectId.isValid(String(userId))) {
-      return res.status(401).json({
-        success: false,
-        message: "User authentication required",
-      });
-    }
-
-    const group = await Group.findById(groupId);
-
-    if (!group) {
-      return res.status(404).json({
-        success: false,
-        message: "Group not found",
-      });
-    }
-
-    // Only creator or group admin can delete.
-    const isCreator = getId(group.createdBy) === String(userId);
-
-    const isAdmin = Array.isArray(group.admins) &&
-      group.admins.some(
-        (admin) => getId(admin) === String(userId)
+    if (data.groupId) {
+      setGroupMessages((previous) =>
+        previous.map((item) =>
+          String(item._id) === messageId
+            ? { ...item, reactions: data.reactions }
+            : item
+        )
       );
+    } else {
+      setMessages((previous) =>
+        previous.map((item) =>
+          getMessageId(item) === messageId
+            ? { ...item, reactions: data.reactions }
+            : item
+        )
+      );
+    }
+  }, [setMessages]);
 
-    if (!isCreator && !isAdmin) {
-      return res.status(403).json({
-        success: false,
-        message: "Only group creator or admin can delete this group",
+  useEffect(() => {
+    socket.on("message-reaction-updated", updateMessageReactions);
+    socket.on("group-message-reaction-updated", updateMessageReactions);
+
+    return () => {
+      socket.off("message-reaction-updated", updateMessageReactions);
+      socket.off("group-message-reaction-updated", updateMessageReactions);
+    };
+  }, [updateMessageReactions]);
+
+
+
+
+
+const handleReactToMessage = useCallback((item, emoji) => {
+  if (!item?._id || !senderId || !socket.connected) return;
+
+  const groupId = selectedGroup?._id;
+
+  socket.emit(
+    groupId ? "react-to-group-message" : "react-to-message",
+    {
+      messageId: String(item._id),
+      userId: String(senderId),
+      emoji,
+      ...(groupId ? { groupId: String(groupId) } : {}),
+    }
+  );
+}, [senderId, selectedGroup?._id]);
+
+
+// PRIVATE MESSAGE REACTIONS
+socket.on("react-to-message", async ({ messageId, emoji } = {}) => {
+  try {
+    const userId = String(socket.userId || "");
+
+    if (
+      !userId ||
+      !isValidId(userId) ||
+      !isValidId(messageId) ||
+      typeof emoji !== "string" ||
+      !emoji.trim() ||
+      emoji.length > 20
+    ) {
+      return socket.emit("reaction-error", {
+        message: "Invalid reaction data",
       });
     }
 
-    // Delete all messages belonging to this group.
-    const deletedMessages = await GroupMessage.deleteMany({
-      groupId: group._id,
-    });
+    // Find the private message
+    const message = await Message.findById(messageId);
 
-    // Notify all connected group members before deleting.
-    const io = req.app.get("io");
-
-    if (io) {
-      io.to(`group:${groupId}`).emit("group-deleted", {
-        groupId: String(groupId),
-        groupName: group.name,
-        message: "This group has been deleted",
+    if (!message) {
+      return socket.emit("reaction-error", {
+        message: "Message not found",
       });
     }
 
-    // Delete group document.
-    await Group.deleteOne({ _id: group._id });
+    // Only sender or receiver can react
+    const isParticipant =
+      String(message.senderId) === userId ||
+      String(message.receiverId) === userId;
 
-    return res.status(200).json({
-      success: true,
-      message: "Group deleted successfully",
-      groupId: String(groupId),
-      deletedMessages: deletedMessages.deletedCount,
-    });
+    if (!isParticipant) {
+      return socket.emit("reaction-error", {
+        message: "You cannot react to this message",
+      });
+    }
+
+    if (message.deletedForEveryone) {
+      return socket.emit("reaction-error", {
+        message: "Cannot react to a deleted message",
+      });
+    }
+
+
+    if (!Array.isArray(message.reactions)) {
+      message.reactions = [];
+    }
+
+    const existingIndex = message.reactions.findIndex(
+      (reaction) => String(reaction.userId) === userId
+    );
+
+    if (existingIndex !== -1) {
+      const existingReaction = message.reactions[existingIndex];
+
+      if (existingReaction.emoji === emoji.trim()) {
+        // Clicking the same emoji removes the reaction
+        message.reactions.splice(existingIndex, 1);
+      } else {
+        // Replace the user's previous reaction
+        existingReaction.emoji = emoji.trim();
+        existingReaction.createdAt = new Date();
+      }
+
+      
+    } else {
+      // Add a new reaction
+      message.reactions.push({
+        userId,
+        emoji: emoji.trim(),
+        createdAt: new Date(),
+      });
+    }
+
+    await message.save();
+
+    const updatedMessage = await Message.findById(messageId)
+      .select("_id senderId receiverId reactions");
+
+    const reactionData = {
+      messageId: String(updatedMessage._id),
+      reactions: updatedMessage.reactions.map((reaction) => ({
+        userId: String(reaction.userId),
+        emoji: reaction.emoji,
+        createdAt: reaction.createdAt,
+      })),
+    };
+
+    // Notify both users and their connected devices
+    io.to(String(message.senderId))
+      .to(String(message.receiverId))
+      .emit("message-reaction-updated", reactionData);
 
   } catch (error) {
-    console.error("Delete group error:", error);
+    console.error("Private reaction error:", error);
 
-    return res.status(500).json({
-      success: false,
-      message: "Unable to delete group",
-      error: error.message,
+    socket.emit("reaction-error", {
+      message: "Unable to update reaction",
     });
   }
-};
-
-module.exports = { deleteGroup };
+});

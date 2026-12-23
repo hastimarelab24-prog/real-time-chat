@@ -86,11 +86,17 @@ exports.getGroupMessages = async (req, res) => {
 exports.deleteGroup = async (req, res) => {
   try {
     const { groupId } = req.params;
+    const {userId} = req.body || {};
+    if(!mongoose.Types.ObjectId.isValid(groupId)){
+      return res.status(400).json({
+        success:false,message:"invalid group id."
+      })
+    }
 
-    if (!isValidId(groupId)) {
+    if (!mongoose.Types.ObjectId.isValidId(userId)) {
       return res.status(400).json({
         success: false,
-        message: "Invalid group ID.",
+        message: "valid user ID  is required.",
       });
     }
 
@@ -101,6 +107,12 @@ exports.deleteGroup = async (req, res) => {
         success: false,
         message: "Group not found.",
       });
+    }
+    const creatorId = String(group.createdBy?._id || group.createdBy || "")
+    if(creatorId !== String(userId)){
+      return res.status(403).json({
+        success:false,message:"only the group create can delete this group"
+      })
     }
 
     await GroupMessage.deleteMany({ groupId });

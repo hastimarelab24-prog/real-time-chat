@@ -17,23 +17,23 @@ const socketUsers = new Map();
 const activeCalls = new Map();
 
 function getOnlineUsers() {
-  return Array.from(onlineUsers.keys());
+    return Array.from(onlineUsers.keys());
 }
 
 function broadcastOnlineUsers() {
-  if (io) {
-    io.emit("online-users", getOnlineUsers());
-  }
+    if (io) {
+        io.emit("online-users", getOnlineUsers());
+    }
 }
 
 function isValidId(id) {
-  return mongoose.Types.ObjectId.isValid(String(id || ""));
+    return mongoose.Types.ObjectId.isValid(String(id || ""));
 }
 
 function getRoomId(userId, receiverId) {
-  return [String(userId), String(receiverId)]
-    .sort()
-    .join("-");
+    return [String(userId), String(receiverId)]
+        .sort()
+        .join("-");
 }
 
 
@@ -177,103 +177,250 @@ function initializeSocket(server) {
 
 
 
-      
-  io.on("connection", (socket) => {
-    console.log("Socket connected:", socket.id);
 
-    // Register group chat and group voice-call events once.
-    groupSocketHandler({
-      io,
-      socket,
-      group: Group,
-      groupMessage: GroupMessage,
-    });
+    io.on("connection", (socket) => {
+        console.log("Socket connected:", socket.id);
 
-
-socket.on("join", async (userId, ack) => {
-  try {
-    const id =
-      typeof userId === "object"
-        ? String(userId?._id || userId?.userId || userId?.id || "")
-        : String(userId || "");
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return ack?.({
-        success: false,
-        message: "Invalid user ID",
-      });
-    }
-
-    // IMPORTANT: Store authenticated socket identity
-    socket.userId = id;
-    socket.data.userId = id;
-
-    // IMPORTANT: Personal room for incoming calls
-    await socket.join(id);
-
-    console.log("USER JOINED SOCKET:", {
-      userId: id,
-      socketId: socket.id,
-      rooms: [...socket.rooms],
-    });
-
-    // IMPORTANT: Frontend waits for this acknowledgement
-    return ack?.({
-      success: true,
-      userId: id,
-      socketId: socket.id,
-    });
-
-  } catch (error) {
-    console.error("Socket join error:", error);
-
-    return ack?.({
-      success: false,
-      message: error.message || "Socket join failed",
-    });
-  }
-});
-
-    // Keep your existing private chat, message, typing,
-    // delivery, read receipt, and one-to-one call handlers here.
-
-    socket.on("disconnect", async () => {
-      try {
-        const userId = socketUsers.get(socket.id);
-        if (!userId) return;
-
-        socketUsers.delete(socket.id);
-
-        const userSockets = onlineUsers.get(userId);
-        userSockets?.delete(socket.id);
-
-        if (userSockets?.size) return;
-
-        onlineUsers.delete(userId);
-
-        const lastSeen = new Date();
-
-        await User.findByIdAndUpdate(userId, {
-          $set: {
-            isOnline: false,
-            lastSeen,
-          },
+        // Register group chat and group voice-call events once.
+        groupSocketHandler({
+            io,
+            socket,
+            group: Group,
+            groupMessage: GroupMessage,
         });
 
-        io.emit("user-status", {
-          userId,
-          isOnline: false,
-          lastSeen,
+
+        socket.on("join", async (userId, ack) => {
+            try {
+                const id =
+                    typeof userId === "object"
+                        ? String(
+                            userId?._id ||
+                            userId?.userId ||
+                            userId?.id ||
+                            ""
+                        )
+                        : String(userId || "");
+
+                if (!mongoose.Types.ObjectId.isValid(id)) {
+                    return ack?.({
+                        success: false,
+                        message: "Invalid user ID",
+                    });
+                }
+
+                const previousId = socketUsers.get(socket.id);
+
+                if (previousId && previousId !== id) {
+                    const previousSockets = onlineUsers.get(previousId);
+
+                    previousSockets?.delete(socket.id);
+
+                    if (previousSockets?.size === 0) {
+                        onlineUsers.delete(previousId);
+                    }
+                }
+
+                socket.userId = id;
+                socket.data.userId = id;
+
+                let userSockets = onlineUsers.get(id);
+
+                if (!userSockets) {
+                    userSockets = new Set();
+                    onlineUsers.set(id, userSockets);
+                }
+
+                userSockets.add(socket.id);
+                socketUsers.set(socket.id, id);
+
+                // Personal room for private calls
+                await socket.join(id);
+
+                await User.findByIdAndUpdate(id, {
+                    $set: {
+                        isOnline: true,
+                    },
+                });
+
+                io.emit("user-status", {
+                    userId: id,
+                    isOnline: true,
+                    lastSeen: null,
+                });
+
+                broadcastOnlineUsers();
+
+                console.log("USER JOINED SOCKET:", {
+                    userId: id,
+                    socketId: socket.id,
+                    onlineUsers: getOnlineUsers(),
+                });
+
+                return ack?.({
+                    success: true,
+                    userId: id,
+                    socketId: socket.id,
+                });
+
+            } catch (error) {
+                console.error("Socket join error:", error);
+
+                return ack?.({
+                    success: false,
+                    message: error.message || "Socket join failed",
+                });
+            }
         });
 
-        broadcastOnlineUsers();
-      } catch (error) {
-        console.error("Disconnect error:", error);
-      }
-    });
-  
+        // Keep your existing private chat, message, typing,
+        // delivery, read receipt, and one-to-one call handlers here.
 
+        socket.on("disconnect", async () => {
+            try {
+                const userId = socketUsers.get(socket.id);
+                if (!userId) return;
 
+                socketUsers.delete(socket.id);
+
+                const userSockets = onlineUsers.get(userId);
+                userSockets?.delete(socket.id);
+
+                if (userSockets?.size) return;
+
+                onlineUsers.delete(userId);
+
+                const lastSeen = new Date();
+
+                await User.findByIdAndUpdate(userId, {
+                    $set: {
+                        isOnline: false,
+                        lastSeen,
+                    },
+                });
+
+                io.emit("user-status", {
+                    userId,
+                    isOnline: false,
+                    lastSeen,
+                });
+
+                broadcastOnlineUsers();
+            } catch (error) {
+                console.error("Disconnect error:", error);
+            }
+        });
+
+        socket.on("react-to-message", async (data = {}, ack) => {
+            try {
+                const userId = String(socket.userId || "");
+                const messageId = String(data.messageId || "");
+                const emoji = String(data.emoji || "").trim();
+
+                console.log("REACTION RECEIVED:", {
+                    userId,
+                    messageId,
+                    emoji,
+                });
+
+                if (
+                    !isValidId(userId) ||
+                    !isValidId(messageId) ||
+                    !emoji ||
+                    emoji.length > 20
+                ) {
+                    throw new Error("Invalid reaction data.");
+                }
+
+                const message = await Message.findById(messageId);
+
+                if (!message) {
+                    throw new Error("Message not found.");
+                }
+
+                const isParticipant =
+                    String(message.senderId) === userId ||
+                    String(message.receiverId) === userId;
+
+                if (!isParticipant) {
+                    throw new Error("You cannot react to this message.");
+                }
+
+                if (message.deletedForEveryone) {
+                    throw new Error("Cannot react to deleted message.");
+                }
+
+                if (!Array.isArray(message.reactions)) {
+                    message.reactions = [];
+                }
+
+                const existingIndex = message.reactions.findIndex(
+                    (reaction) => String(reaction.userId) === userId
+                );
+
+                if (existingIndex !== -1) {
+                    const existing = message.reactions[existingIndex];
+
+                    if (existing.emoji === emoji) {
+                        message.reactions.splice(existingIndex, 1);
+                    } else {
+                        existing.emoji = emoji;
+                        existing.createdAt = new Date();
+                    }
+                } else {
+                    message.reactions.push({
+                        userId,
+                        emoji,
+                        createdAt: new Date(),
+                    });
+                }
+
+                await message.save();
+
+                const updatedMessage = await Message.findById(messageId)
+                    .select("_id senderId receiverId reactions")
+                    .lean();
+
+                const reactionData = {
+                    messageId: String(updatedMessage._id),
+                    reactions: updatedMessage.reactions.map((reaction) => ({
+                        userId: String(reaction.userId),
+                        emoji: reaction.emoji,
+                        createdAt: reaction.createdAt,
+                    })),
+                };
+
+                const roomId = getRoomId(
+                    updatedMessage.senderId,
+                    updatedMessage.receiverId
+                );
+
+                console.log("REACTION SAVED:", reactionData);
+                console.log("REACTION ROOM:", roomId);
+
+                io.to(roomId).emit(
+                    "message-reaction-updated",
+                    reactionData
+                );
+
+                ack?.({
+                    success: true,
+                    ...reactionData,
+                });
+
+            } catch (error) {
+                console.error("REACTION ERROR:", error);
+
+                socket.emit("reaction-error", {
+                    message: error.message,
+                });
+
+                ack?.({
+                    success: false,
+                    message: error.message,
+                });
+            }
+        });
         // JOIN PRIVATE CHAT
         socket.on("join-chat", async ({ userId, receiverId } = {}) => {
             try {
@@ -462,6 +609,11 @@ socket.on("join", async (userId, ack) => {
                     });
                     return;
                 }
+                console.log("private call check", {
+                    callerId: from, receiverId: String(to),
+                    onlineUserIds: getOnlineUsers(),
+                    receiverSockets: onlineUsers.get(String(to)) ? [...onlineUsers.get(String(to))] : [],
+                });
 
                 // Check receiver online
                 const receiverSockets = onlineUsers.get(String(to));
@@ -544,46 +696,88 @@ socket.on("join", async (userId, ack) => {
             }
         });
 
-        socket.on("accept-call", ({ to, callId }) => {
-            const userId = String(socket.data.userId || socket.userId || "");
-            const call = activeCalls.get(String(callId));
 
-            if (!call || String(call.to) !== userId) {
-                console.log("Invalid accept-call request:", userId, callId);
-                return;
+        socket.on("accept-call", async ({ to, callId } = {}) => {
+            try {
+                const userId = String(socket.userId || "");
+                const call = activeCalls.get(String(callId));
+
+                if (
+                    !call ||
+                    String(call.to) !== userId ||
+                    String(call.from) !== String(to) ||
+                    call.status !== "ringing"
+                ) {
+                    console.log("Invalid accept-call:", userId, callId);
+                    return;
+                }
+
+                clearCallTimer(call);
+
+                call.status = "accepted";
+                call.acceptedAt = new Date();
+
+                await updateCallHistory(call, {
+                    callStatus: "accepted",
+                    callAnsweredAt: call.acceptedAt,
+                });
+
+                io.to(call.from).emit("call-accepted", {
+                    from: call.to,
+                    callId,
+                });
+
+                console.log("CALL ACCEPTED:", callId);
+
+            } catch (error) {
+                console.error("Accept call error:", error);
             }
-
-            call.status = "accepted";
-
-            console.log("CALL ACCEPTED:", callId);
-
-            // Notify PC (caller)
-            io.to(String(call.from)).emit("call-accepted", {
-                from: String(call.to),
-                callId
-            });
         });
 
-        socket.on("reject-call", ({ to, callId }) => {
-            const userId = String(socket.data.userId || socket.userId || "");
-            const call = activeCalls.get(String(callId));
 
-            if (!call || String(call.to) !== userId) {
-                console.log("Invalid reject-call request:", userId, callId);
-                return;
+
+        socket.on("reject-call", async ({ to, callId } = {}) => {
+            try {
+                const userId = String(socket.userId || "");
+                const call = activeCalls.get(String(callId));
+
+                if (
+                    !call ||
+                    String(call.to) !== userId ||
+                    String(call.from) !== String(to) ||
+                    call.status !== "ringing"
+                ) {
+                    console.log("Invalid reject-call:", userId, callId);
+                    return;
+                }
+
+                clearCallTimer(call);
+
+                call.status = "rejected";
+
+                await updateCallHistory(call, {
+                    callStatus: "rejected",
+                    callEndedAt: new Date(),
+                    callDuration: 0,
+                });
+
+                io.to(call.from).emit("call-rejected", {
+                    from: call.to,
+                    callId,
+                });
+
+                io.to(call.to).emit("call-rejected-confirmed", {
+                    from: call.from,
+                    callId,
+                });
+
+                activeCalls.delete(String(callId));
+
+                console.log("CALL REJECTED:", callId);
+
+            } catch (error) {
+                console.error("Reject call error:", error);
             }
-
-            call.status = "rejected";
-
-            console.log("CALL REJECTED:", callId);
-
-            // Notify PC (caller)
-            io.to(String(call.from)).emit("call-rejected", {
-                from: String(call.to),
-                callId
-            });
-
-            activeCalls.delete(String(callId));
         });
 
 
@@ -774,15 +968,15 @@ socket.on("join", async (userId, ack) => {
 
 
 function getIO() {
-  if (!io) {
-    throw new Error("Socket.IO not initialized");
-  }
+    if (!io) {
+        throw new Error("Socket.IO not initialized");
+    }
 
-  return io;
+    return io;
 }
 
 module.exports = {
-  initializeSocket,
-  getIO,
-  getOnlineUsers,
+    initializeSocket,
+    getIO,
+    getOnlineUsers,
 };

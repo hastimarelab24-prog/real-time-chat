@@ -64,15 +64,22 @@ const GroupCall = ({
   }, [incomingCall]);
 
   useEffect(() => {
-    if (
-      active &&
-      callType === "video" &&
-      localVideoRef.current &&
-      localStreamRef.current
-    ) {
-      localVideoRef.current.srcObject = localStreamRef.current;
-    }
-  }, [active, callType]);
+    if (!active || callType !== "video") return;
+
+    const video = localVideoRef.current;
+    const stream = localStreamRef.current;
+
+    if (!video || !stream) return;
+
+    video.srcObject = stream;
+    video.muted = true;
+    video.autoplay = true;
+    video.playsInline = true;
+
+    video.play().catch((error) => {
+      console.error("Local video play error:", error);
+    });
+  }, [active, callType, cameraOff]);
 
   const getMemberLabel = useCallback(
     (id) => {
@@ -104,7 +111,7 @@ const GroupCall = ({
 
   // Emits socket event; resolves on ack OR immediately if server has no ack callback
   const emitEvent = useCallback(
-    (eventName, payload, fallbackMs = 1500) =>
+    (eventName, payload, timeoutMs = 10000) =>
       new Promise((resolve, reject) => {
         if (!socket) {
           reject(new Error("Socket instance is missing."));
@@ -115,22 +122,17 @@ const GroupCall = ({
           socket.connect();
         }
 
-        let settled = false;
-
-        const fallbackTimer = setTimeout(() => {
-          if (!settled) {
-            settled = true;
-            resolve({ success: true });
-          }
-        }, fallbackMs);
+        const timer = setTimeout(() => {
+          reject(new Error(`${eventName}: Server response timeout.`));
+        }, timeoutMs);
 
         socket.emit(eventName, payload, (response) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(fallbackTimer);
+          clearTimeout(timer);
 
-          if (response && response.success === false) {
-            reject(new Error(response.message || `${eventName} failed`));
+          if (response?.success === false) {
+            reject(
+              new Error(response.message || `${eventName} failed.`)
+            );
             return;
           }
 
@@ -147,40 +149,104 @@ const GroupCall = ({
     await emitEvent("join", userId, 800);
   }, [userId, emitEvent]);
 
-  const getLocalMedia = useCallback(async (type) => {
-    if (localStreamRef.current) {
-      return localStreamRef.current;
+ const getLocalMedia = useCallback(async (type) => {
+  const wantsVideo = type === "video";
+  const existingStream = localStreamRef.current;
+
+  if (existingStream) {
+    const hasAudio = existingStream
+      .getAudioTracks()
+      .some((track) => track.readyState === "live");
+
+    const hasVideo = existingStream
+      .getVideoTracks()
+      .some((track) => track.readyState === "live");
+
+    if (hasAudio && (!wantsVideo || hasVideo)) {
+      return existingStream;
     }
 
-    if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error(
-        "Camera/microphone requires localhost or HTTPS in a supported browser."
-      );
-    }
+    existingStream.getTracks().forEach((track) => track.stop());
+    localStreamRef.current = null;
+  }
 
-    const isVideo = type === "video";
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-      },
-      video: isVideo
-        ? {
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-            facingMode: "user",
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error("Camera access requires localhost or HTTPS.");
+  }
+
+  const audioConstraints = {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+  };
+
+  if (wantsVideo) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints,
+        video: {
+          facingMode: { ideal: "user" },
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
+      });
+
+      localStreamRef.current = stream;
+      setCameraOff(false);
+      setError("");
+
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = stream;
+        localVideoRef.current.muted = true;
+        localVideoRef.current.play().catch((err) => {
+          if (err.name !== "AbortError") {
+            console.error("Local video play error:", err);
           }
-        : false,
-    });
+        });
+      }
 
-    localStreamRef.current = stream;
+      return stream;
+    } catch (cameraError) {
+      console.error(
+        "Camera start failed:",
+        cameraError.name,
+        cameraError.message
+      );
 
-    if (isVideo && localVideoRef.current) {
-      localVideoRef.current.srcObject = stream;
+      setCameraOff(true);
+
+      try {
+        const audioStream =
+          await navigator.mediaDevices.getUserMedia({
+            audio: audioConstraints,
+            video: false,
+          });
+
+        localStreamRef.current = audioStream;
+
+        setError(
+          "Camera unavailable. Joined with microphone only."
+        );
+
+        return audioStream;
+      } catch (audioError) {
+        throw new Error(
+          `Camera: ${cameraError.message}. Microphone: ${audioError.message}`
+        );
+      }
     }
+  }
 
-    return stream;
-  }, []);
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: audioConstraints,
+    video: false,
+  });
+
+  localStreamRef.current = stream;
+  setCameraOff(false);
+
+  return stream;
+}, []);
 
   const sendSignal = useCallback(
     (targetUserId, signal) => {
@@ -275,6 +341,14 @@ const GroupCall = ({
       };
 
       pc.ontrack = (event) => {
+        console.log("remote track receiver", {
+          peerId: id,
+          kind: event.track.kind,
+          readyState: event.track.readyState,
+          streams: event.streams
+
+        });
+
         const stream =
           event.streams?.[0] || new MediaStream([event.track]);
 
@@ -406,11 +480,13 @@ const GroupCall = ({
       if (!selectedGroupId) {
         throw new Error("Please select a group first.");
       }
+
       if (!userId) {
         throw new Error("Please log in again before calling.");
       }
 
       const normalizedType = type === "audio" ? "audio" : "video";
+
       callTypeRef.current = normalizedType;
       setCallType(normalizedType);
       setStatus("connecting");
@@ -425,8 +501,12 @@ const GroupCall = ({
         callType: normalizedType,
       });
 
-      callIdRef.current =
-        response.callId || `${selectedGroupId}-${Date.now()}`;
+      if (!response?.callId) {
+        throw new Error("Server did not return a valid call ID.");
+      }
+
+      callIdRef.current = response.callId;
+
       setIsHost(true);
       setActive(true);
       setStatus("active");
@@ -434,54 +514,91 @@ const GroupCall = ({
       const initialParticipants = (response.participants || [userId])
         .map(normalizeId)
         .filter(Boolean);
-      setParticipants([...new Set([userId, ...initialParticipants])]);
+
+      setParticipants([
+        ...new Set([userId, ...initialParticipants]),
+      ]);
     } catch (err) {
+      console.error("Start group call error:", err);
       cleanup();
       setError(err.message || "Unable to start group call.");
     }
   };
 
+
   const acceptCall = async () => {
     const invitation = incomingCallRef.current;
+
     if (!invitation) return;
 
     try {
       setError("");
+
       const normalizedType =
         invitation.callType === "audio" ? "audio" : "video";
+
       callTypeRef.current = normalizedType;
       setCallType(normalizedType);
       setStatus("connecting");
 
       await registerUser();
-      await getLocalMedia(normalizedType);
+
+      // Camera failure should fall back to microphone.
+      const stream = await getLocalMedia(normalizedType);
+
+      if (!stream || !stream.getAudioTracks().length) {
+        throw new Error("Microphone stream is not available.");
+      }
 
       const response = await emitEvent("join-group-call", {
-        groupId: normalizeId(invitation.groupId || selectedGroupId),
+        groupId: normalizeId(
+          invitation.groupId || selectedGroupId
+        ),
         callId: invitation.callId,
         userId,
       });
 
+      if (response?.success === false) {
+        throw new Error(
+          response.message || "Unable to join group call."
+        );
+      }
+
       callIdRef.current = invitation.callId;
+
       setIncomingCall(null);
+      incomingCallRef.current = null;
+
       setIsHost(false);
       setActive(true);
       setStatus("active");
 
-      const existingParticipants = (response.participants || [])
+      const existingParticipants = (
+        response.participants || []
+      )
         .map(normalizeId)
         .filter((id) => id && id !== userId);
 
-      setParticipants([...new Set([userId, ...existingParticipants])]);
+      setParticipants([
+        ...new Set([userId, ...existingParticipants]),
+      ]);
 
       for (const peerId of existingParticipants) {
         await createOffer(peerId);
       }
+
+      console.log("Group call accepted successfully.");
     } catch (err) {
+      console.error("Accept group call error:", err);
+
       cleanup();
-      setError(err.message || "Unable to join group call.");
+
+      setError(
+        err.message || "Unable to accept group call."
+      );
     }
   };
+
 
   const rejectCall = async () => {
     const invitation = incomingCallRef.current;
@@ -514,13 +631,27 @@ const GroupCall = ({
 
   const toggleCamera = () => {
     const stream = localStreamRef.current;
-    if (!stream) return;
-
+    if (!stream) {
+      setError("camera not avilable")
+      return;
+    };
+    const videoTracks = stream.getVideoTracks();
+    if (!videoTracks.length) {
+      setCameraOff(true);
+      setError("no active camera track. check camera permission or devices availability")
+      return;
+    }
+    const hasLiveVideo = videoTracks.some((track) => track.readyState === "live")
+    if (!hasLiveVideo) {
+      setCameraOff(true);
+      setError("camera track has stopped. please rejoin the call.")
+    }
     const nextCameraOff = !cameraOff;
     stream.getVideoTracks().forEach((track) => {
       track.enabled = !nextCameraOff;
     });
     setCameraOff(nextCameraOff);
+    setError("");
   };
 
   const leaveCall = async () => {
@@ -537,9 +668,11 @@ const GroupCall = ({
       });
     } catch (err) {
       console.error("Leave call error:", err);
+    } finally {
+
+      cleanup();
     }
 
-    cleanup();
   };
 
   const endCall = async () => {
@@ -744,32 +877,44 @@ const GroupCall = ({
       {active && (
         <div className="my-2 rounded-xl border border-slate-800 bg-slate-900 p-4 text-white">
           <div className="mb-3 flex items-center justify-between">
-            <div>
-              <h3 className="font-bold">{resolvedGroupName}</h3>
-              <p className="text-xs text-slate-300">
-                Group {callType === "audio" ? "Voice" : "Video"} Call ·{" "}
-                {participants.length} participant(s)
-              </p>
-            </div>
-            <span className="rounded-full bg-emerald-700 px-3 py-1 text-xs font-medium">
-              Live
-            </span>
+            {/* mute and unmute */}
+            <button type="button" onClick={toggleMute} className={`rounded-full px-5 py-3 text-sm font-semibold text-white ${muted ? "bg-emerald-600 hover:bg-emerald-700" : "bg-slate-700 hover:bg-slate-600"}`}>
+              {muted ? "unmute" : "mute"}
+            </button>
           </div>
 
           {callType === "video" ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="relative overflow-hidden rounded-lg bg-slate-800">
-                <video
-                  ref={localVideoRef}
-                  autoPlay
-                  muted
-                  playsInline
-                  className="h-52 w-full object-cover"
-                />
+                {cameraOff ? (
+                  <div className="flex h-52 w-full flex-col items-center justify-center text-white ">
+                    <div className="mb-2 text-4xl">📷</div>
+                    <p className="text-sm">Camera unavailable </p>
+                    <p className="text-xs text-slate-400">joined with microphone only</p>
+                  </div>
+                ) : (
+                  <video
+                    ref={localVideoRef}
+                    autoPlay
+                    muted
+                    playsInline
+                    className="h-52 w-full object-cover"
+                  />
+                )}
                 <span className="absolute bottom-2 left-2 rounded bg-black/60 px-2 py-1 text-xs">
                   You {cameraOff ? "(Camera off)" : ""}
                 </span>
               </div>
+              {/* sender and receiver call control */}
+              {isHost ? (
+                <button type=" button" onClick={endCall} className="rounded-full bg-res-600 px-6 py-3 text-sm font-bold text-white hover:bg-red-700">
+                  {callType === "video" ? "End video call" : "End Voice call"}
+                </button>
+              ) : (
+                <button type="button" onClick={leaveCall} className="rounded-full bg-res-600 px-6 py-3 text-sm font-bold text-white hover:bg-red-700">
+                  {callType === "video" ? "leave video call" : "Leave voice call"}
+                </button>
+              )}
 
               {remoteStreams.map(({ userId: peerId, stream }) => (
                 <RemoteMedia
@@ -819,13 +964,40 @@ const GroupCall = ({
             </button>
 
             {callType === "video" && (
-              <button
-                type="button"
-                onClick={toggleCamera}
-                className="rounded-full bg-slate-700 px-5 py-2 text-sm font-semibold hover:bg-slate-600"
-              >
-                {cameraOff ? "Camera On" : "Camera Off"}
-              </button>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+
+                {/* YOUR CAMERA */}
+                <div className="relative overflow-hidden rounded-xl bg-black">
+                  {cameraOff ? (
+                    <div className="flex h-64 items-center justify-center text-white">
+                      Camera Off
+                    </div>
+                  ) : (
+                    <video
+                      ref={localVideoRef}
+                      autoPlay
+                      muted
+                      playsInline
+                      className="h-64 w-full object-cover"
+                    />
+                  )}
+
+                  <span className="absolute bottom-3 left-3 rounded bg-black/70 px-3 py-1 text-white">
+                    You
+                  </span>
+                </div>
+
+                {/* OTHER MEMBERS' CAMERAS */}
+                {remoteStreams.map(({ userId: peerId, stream }) => (
+                  <RemoteMedia
+                    key={peerId}
+                    name={getMemberLabel(peerId)}
+                    stream={stream}
+                    isVideo={true}
+                  />
+                ))}
+
+              </div>
             )}
 
             <button
@@ -846,25 +1018,38 @@ const RemoteMedia = ({ name, stream, isVideo }) => {
   const mediaRef = useRef(null);
 
   useEffect(() => {
-    const el = mediaRef.current;
-    if (el && stream && el.srcObject !== stream) {
-      el.srcObject = stream;
-    }
+    const element = mediaRef.current;
+
+    if (!element || !stream) return;
+
+    element.srcObject = stream;
+
+    element.play().catch((error) => {
+      console.error("Remote media play error:", error);
+    });
+
     return () => {
-      if (el) el.srcObject = null;
+      element.srcObject = null;
     };
   }, [stream]);
 
   if (isVideo) {
     return (
-      <div className="relative overflow-hidden rounded-lg bg-slate-800">
-        <video
-          ref={mediaRef}
-          autoPlay
-          playsInline
-          className="h-52 w-full object-cover"
-        />
-        <span className="absolute bottom-2 left-2 rounded bg-black/60 px-2 py-1 text-xs">
+      <div className="relative overflow-hidden rounded-xl bg-black">
+        {stream ? (
+          <video
+            ref={mediaRef}
+            autoPlay
+            playsInline
+            className="h-64 w-full bg-black object-cover"
+          />
+        ) : (
+          <div className="flex h-64 items-center justify-center text-white">
+            Connecting camera...
+          </div>
+        )}
+
+        <span className="absolute bottom-3 left-3 rounded bg-black/70 px-3 py-1 text-sm text-white">
           {name}
         </span>
       </div>
@@ -872,17 +1057,19 @@ const RemoteMedia = ({ name, stream, isVideo }) => {
   }
 
   return (
-    <div className="flex flex-col items-center justify-center rounded-lg bg-slate-800 p-4">
+    <div className="flex flex-col items-center justify-center rounded-xl bg-slate-800 p-4 text-white">
       <audio ref={mediaRef} autoPlay playsInline />
-      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-indigo-600 text-lg font-bold">
+
+      <div className="flex h-14 w-14 items-center justify-center rounded-full bg-indigo-600 text-xl font-bold">
         {String(name || "M")[0].toUpperCase()}
       </div>
-      <span className="mt-2 text-xs font-medium">{name}</span>
-      <span className="text-[11px] text-emerald-400">
+
+      <span className="mt-2 text-sm">{name}</span>
+
+      <span className="text-xs text-emerald-400">
         {stream ? "Connected" : "Connecting..."}
       </span>
     </div>
   );
 };
-
 export default GroupCall;

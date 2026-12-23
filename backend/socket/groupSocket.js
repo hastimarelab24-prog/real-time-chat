@@ -306,6 +306,7 @@ module.exports = ({ io, socket, group: Group, groupMessage: GroupMessage }) => {
 
 
   socket.on("start-group-call", async (data = {}, ack) => {
+
     try {
       const userId = getUserId();
       const groupId = normalizeId(data.groupId);
@@ -417,74 +418,52 @@ module.exports = ({ io, socket, group: Group, groupMessage: GroupMessage }) => {
       });
     } catch (error) {
       console.error("Start group call error:", error);
-
       respond(ack, {
         success: false,
         message: error.message,
       });
     }
   });
-
-
-
-
   // ACCEPT GROUP CALL
-
-
   socket.on("join-group-call", async (data = {}, ack) => {
     try {
       const userId = getUserId();
       const groupId = normalizeId(data.groupId);
       const callId = String(data.callId || "");
-
       if (!validId(userId) || !validId(groupId)) {
         throw new Error("Invalid user or group ID.");
       }
-
       await getGroup(groupId, userId);
-
       const call = getCall(groupId, callId);
-
       if (!call) {
         throw new Error("Group call is no longer active.");
       }
-
       if (call.rejectedMembers.has(userId)) {
         throw new Error("You already rejected this invitation.");
       }
-
       if (
         !call.invitedMembers.has(userId) &&
         !call.participants.has(userId)
       ) {
         throw new Error("You were not invited to this call.");
       }
-
       if (call.participants.has(userId)) {
         throw new Error("You are already in this call.");
       }
-
       socket.join(userId);
       socket.join(getCallRoom(groupId));
-
-
       call.invitedMembers.delete(userId);
-      call.participants.add(userId);
-
+      call.participants.add(userId)
       if (!call.answeredAt) {
         call.answeredAt = new Date();
-
         await saveGroupCallHistory(call, {
           callStatus: "accepted",
           callAnsweredAt: call.answeredAt,
         });
       }
-
-
       const existingParticipants = [...call.participants].filter(
         (id) => id !== userId
       );
-
       io.to(getCallRoom(groupId)).emit(
         "group-call-participant-joined",
         {
@@ -516,65 +495,167 @@ module.exports = ({ io, socket, group: Group, groupMessage: GroupMessage }) => {
 
 
   // REJECT GROUP CALL
-socket.on("reject-group-call", async ({ groupId, callId } = {}, ack) => {
-  try {
-    const userId = getUserId();
-    const key = normalizeId(groupId);
-    const call = getCall(key, callId);
+  socket.on("reject-group-call", async ({ groupId, callId } = {}, ack) => {
+    try {
+      const userId = getUserId();
+      const key = normalizeId(groupId);
+      const call = getCall(key, callId);
 
-    if (!call || !call.invitedMembers.has(userId)) {
-      return respond(ack, {
-        success: false,
-        message: "Invitation not found.",
-      });
-    }
-
-    call.invitedMembers.delete(userId);
-    call.rejectedMembers.add(userId);
-
-    io.to(getCallRoom(key)).emit(
-      "group-call-member-rejected",
-      {
-        callId,
-        userId,
+      if (!call || !call.invitedMembers.has(userId)) {
+        return respond(ack, {
+          success: false,
+          message: "Invitation not found.",
+        });
       }
-    );
 
-    // If every invited member rejected and only host remains,
-    // close this call and save rejected history.
-    if (
-      call.invitedMembers.size === 0 &&
-      call.participants.size === 1 &&
-      !call.answeredAt
-    ) {
-      const endedAt = new Date();
+      call.invitedMembers.delete(userId);
+      call.rejectedMembers.add(userId);
 
-      await saveGroupCallHistory(call, {
-        callStatus: "rejected",
-        callDuration: 0,
-        callEndedAt: endedAt,
+      io.to(getCallRoom(key)).emit(
+        "group-call-member-rejected",
+        {
+          callId,
+          userId,
+        }
+      );
+
+      // If every invited member rejected and only host remains,
+      // close this call and save rejected history.
+      if (
+        call.invitedMembers.size === 0 &&
+        call.participants.size === 1 &&
+        !call.answeredAt
+      ) {
+        const endedAt = new Date();
+
+        await saveGroupCallHistory(call, {
+          callStatus: "rejected",
+          callDuration: 0,
+          callEndedAt: endedAt,
+        });
+
+        io.to(getCallRoom(key)).emit("group-call-ended", {
+          callId,
+          reason: "All invited members rejected the call.",
+        });
+
+        activeGroupCalls.delete(key);
+      }
+
+      respond(ack, { success: true });
+    } catch (error) {
+      console.error("Reject group call error:", error);
+
+      respond(ack, {
+        success: false,
+        message: error.message,
       });
-
-      io.to(getCallRoom(key)).emit("group-call-ended", {
-        callId,
-        reason: "All invited members rejected the call.",
-      });
-
-      activeGroupCalls.delete(key);
     }
+  });
 
-    respond(ack, { success: true });
-  } catch (error) {
-    console.error("Reject group call error:", error);
+  // GROUP MESSAGE REACTIONS
+  socket.on("react-to-group-message", async (data = {}, ack) => {
+    try {
+      const userId = getUserId();
+      const groupId = normalizeId(data.groupId);
+      const messageId = normalizeId(data.messageId);
+      const emoji =
+        typeof data.emoji === "string" ? data.emoji.trim() : "";
 
-    respond(ack, {
-      success: false,
-      message: error.message,
-    });
-  }
-});
+      if (
+        !validId(userId) ||
+        !validId(groupId) ||
+        !validId(messageId) ||
+        !emoji ||
+        emoji.length > 20
+      ) {
+        throw new Error("Invalid reaction data.");
+      }
 
+      // Verify group membership
+      await getGroup(groupId, userId);
 
+      // Find message belonging to this group
+      const message = await GroupMessage.findOne({
+        _id: messageId,
+        groupId,
+      });
+
+      if (!message) {
+        throw new Error("Group message not found.");
+      }
+
+      if (message.deletedForEveryone) {
+        throw new Error("Cannot react to a deleted message.");
+      }
+
+      if (!Array.isArray(message.reactions)) {
+        message.reactions = [];
+      }
+
+      // Find this user's existing reaction
+      const existingIndex = message.reactions.findIndex(
+        (reaction) => normalizeId(reaction.userId) === userId
+      );
+
+      if (existingIndex !== -1) {
+        const existingReaction = message.reactions[existingIndex];
+
+        // Same emoji clicked again: remove reaction
+        if (existingReaction.emoji === emoji) {
+          message.reactions.splice(existingIndex, 1);
+        } else {
+          // Different emoji: replace existing reaction
+          existingReaction.emoji = emoji;
+          existingReaction.createdAt = new Date();
+        }
+      } else {
+        // First reaction from this user
+        message.reactions.push({
+          userId,
+          emoji,
+          createdAt: new Date(),
+        });
+      }
+
+      // Save reaction in MongoDB
+      await message.save();
+
+      const reactionData = {
+        groupId,
+        messageId,
+        reactions: message.reactions.map((reaction) => ({
+          userId: normalizeId(reaction.userId),
+          emoji: reaction.emoji,
+          createdAt: reaction.createdAt,
+        })),
+      };
+
+      // Update all members in this group's chat room
+      io.to(`group:${groupId}`).emit(
+        "group-message-reaction-updated",
+        reactionData
+      );
+
+      console.log("GROUP REACTION SAVED:", reactionData);
+
+      respond(ack, {
+        success: true,
+        ...reactionData,
+      });
+    } catch (error) {
+      console.error("GROUP REACTION ERROR:", error);
+
+      socket.emit("group-reaction-error", {
+        message: error.message || "Unable to save group reaction.",
+      });
+
+      respond(ack, {
+        success: false,
+        message: error.message,
+      });
+    }
+  });
 
   // WEBRTC SIGNALING
 
@@ -673,67 +754,64 @@ socket.on("reject-group-call", async ({ groupId, callId } = {}, ack) => {
 
 
   // END CALL FOR EVERYONE
-socket.on("end-group-call", async ({ groupId, callId } = {}, ack) => {
-  try {
-    const userId = getUserId();
-    const key = normalizeId(groupId);
-    const call = getCall(key, callId);
+  socket.on("end-group-call", async (data = {}, ack) => {
+    try {
+      const { groupId, callId, userId } = data;
+      const key = normalizeId(groupId);
+      const call = activeGroupCalls.get(key);
 
-    if (!call) {
-      return respond(ack, {
-        success: false,
-        message: "Group call not found.",
-      });
-    }
+      if (!call || String(call.callId) !== String(callId)) {
+        return ack?.({
+          success: false,
+          message: "Group call not found.",
+        });
+      }
 
-    if (call.hostId !== userId) {
-      return respond(ack, {
-        success: false,
-        message: "Only the host can end this call.",
-      });
-    }
+      if (normalizeId(call.hostId) !== normalizeId(userId)) {
+        return ack?.({
+          success: false,
+          message: "Only the host can end this call.",
+        });
+      }
 
-    const endedAt = new Date();
+      const endedAt = new Date();
 
-    const duration = call.answeredAt
-      ? Math.max(
+      const duration = call.answeredAt
+        ? Math.max(
           0,
           Math.floor(
             (endedAt.getTime() - call.answeredAt.getTime()) / 1000
           )
         )
-      : 0;
+        : 0;
 
-    const finalStatus = call.answeredAt
-      ? "completed"
-      : call.rejectedMembers.size > 0
-        ? "rejected"
-        : "missed";
 
-    // Update MongoDB before removing active call
-    await saveGroupCallHistory(call, {
-      callStatus: finalStatus,
-      callDuration: duration,
-      callEndedAt: endedAt,
-    });
 
-    io.to(getCallRoom(key)).emit("group-call-ended", {
-      callId: call.callId,
-      reason: "Call ended by host.",
-    });
+      // Update MongoDB before removing active call
+      await saveGroupCallHistory(call, {
+        callStatus: call.answeredAt ? "completed" : "missed",
+        callDuration: duration,
+        callEndedAt: endedAt,
+      });
 
-    activeGroupCalls.delete(key);
+      io.to(`group:${key}`).emit("group-call-ended", {
+        callId: call.callId,
+        reason: "Call ended by host.",
+        groupId: key,
+      });
 
-    respond(ack, { success: true });
-  } catch (error) {
-    console.error("End group call error:", error);
+      activeGroupCalls.delete(key);
 
-    respond(ack, {
-      success: false,
-      message: error.message,
-    });
-  }
-});
+      ack?.({ success: true });
+    } catch (error) {
+      console.error("End group call error:", error);
+
+      ack?.({
+        success: false,
+        message: error.message,
+      });
+    }
+  });
 
 
 

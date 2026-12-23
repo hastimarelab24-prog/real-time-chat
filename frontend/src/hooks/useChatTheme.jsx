@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useState } from "react";
 
 const DEFAULT_THEME = {
@@ -25,7 +26,7 @@ const useChatTheme = () => {
   );
 
   const updateTheme = useCallback((chatId, newTheme) => {
-    if (!chatId) return;
+    if (!chatId || !newTheme) return;
 
     setThemes((prev) => ({
       ...prev,
@@ -36,7 +37,10 @@ const useChatTheme = () => {
     }));
   }, []);
 
-  return { getTheme, updateTheme };
+  return {
+    getTheme,
+    updateTheme,
+  };
 };
 
 export default useChatTheme;

@@ -1,529 +1,3 @@
-
-// import React, { useEffect, useState } from "react";
-// import { useNavigate, useParams } from "react-router-dom";
-// import socket from "../services/socket";
-// import API from "../services/api";
-
-// function Chat() {
-//     const { receiverId } = useParams();
-//     const navigate = useNavigate();
-
-//     const senderId = localStorage.getItem("userId") || "";
-//     const currentUserName = localStorage.getItem("username") || "You";
-
-//     const [contacts, setContacts] = useState([]);
-//     const [receiver, setReceiver] = useState(null);
-//     const [messages, setMessages] = useState([]);
-//     const [text, setText] = useState("");
-//     const [search, setSearch] = useState("");
-//     const [isTyping, setIsTyping] = useState(false);
-//     const [connected, setConnected] = useState(false);
-//     const [loadingContacts, setLoadingContacts] = useState(true);
-//     const [error, setError] = useState("");
-
-//     // 1. FETCH ALL CONTACTS
-//     useEffect(() => {
-//         let active = true;
-
-//         const fetchContacts = async () => {
-//             try {
-//                 const res = await API.get("/users?limit=50");
-
-//                 const allUsers = res.data.users || [];
-
-//                 const otherUsers = allUsers.filter((user) => {
-//                     const id = user._id || user.id;
-//                     return String(id) !== String(senderId);
-//                 });
-
-//                 if (active) {
-//                     setContacts(otherUsers);
-//                 }
-
-//             } catch (err) {
-//                 console.log(
-//                     "Contacts error:",
-//                     err.response?.data || err.message
-//                 );
-
-//                 if (active) {
-//                     setError("Unable to load contacts");
-//                 }
-//             } finally {
-//                 if (active) {
-//                     setLoadingContacts(false);
-//                 }
-//             }
-//         };
-
-//         if (senderId) {
-//             fetchContacts();
-//         } else {
-//             setLoadingContacts(false);
-//         }
-
-//         return () => {
-//             active = false;
-//         };
-//     }, [senderId]);
-
-
-//     // 2. FETCH SELECTED RECEIVER AND CHAT HISTORY
-//     useEffect(() => {
-//         if (!senderId || !receiverId) {
-//             setReceiver(null);
-//             setMessages([]);
-//             return;
-//         }
-
-//         let active = true;
-
-//         setReceiver(null);
-//         setMessages([]);
-//         setIsTyping(false);
-//         setError("");
-
-//         const fetchChat = async () => {
-//             try {
-//                 const [userResponse, historyResponse] = await Promise.all([
-//                     API.get(`/users/${receiverId}`),
-//                     API.get(`/messages/history/${senderId}/${receiverId}`)
-//                 ]);
-
-//                 if (!active) return;
-
-//                 setReceiver(userResponse.data.user);
-//                 setMessages(historyResponse.data.messages || []);
-
-//             } catch (err) {
-//                 console.log(
-//                     "Chat loading error:",
-//                     err.response?.data || err.message
-//                 );
-
-//                 if (active) {
-//                     setError(
-//                         err.response?.data?.message ||
-//                         "Unable to load chat"
-//                     );
-//                 }
-//             }
-//         };
-
-//         // Join selected private chat room
-//         const joinRoom = () => {
-//             if (!active) return;
-
-//             setConnected(true);
-
-//             socket.emit("join", senderId);
-
-//             socket.emit("join-chat", {
-//                 userId: senderId,
-//                 receiverId
-//             });
-//         };
-
-//         const disconnect = () => {
-//             setConnected(false);
-//         };
-
-//         const receiveMessage = (message) => {
-//             if (!active) return;
-
-//             setMessages((previous) => {
-//                 const exists = previous.some(
-//                     (item) => String(item._id) === String(message._id)
-//                 );
-
-//                 if (exists) return previous;
-
-//                 return [...previous, message];
-//             });
-//         };
-
-//         const typing = (data) => {
-//             if (String(data.userId) !== String(senderId)) {
-//                 setIsTyping(true);
-//             }
-//         };
-
-//         const stopTyping = (data) => {
-//             if (String(data.userId) !== String(senderId)) {
-//                 setIsTyping(false);
-//             }
-//         };
-
-//         const handleError = (data) => {
-//             setError(data.message || "Message could not be sent");
-//         };
-
-//         socket.on("connect", joinRoom);
-//         socket.on("disconnect", disconnect);
-//         socket.on("receive-message", receiveMessage);
-//         socket.on("typing", typing);
-//         socket.on("stop-typing", stopTyping);
-//         socket.on("message-error", handleError);
-
-//         if (socket.connected) {
-//             joinRoom();
-//         } else {
-//             socket.connect();
-//         }
-
-//         fetchChat();
-
-//         return () => {
-//             active = false;
-
-//             socket.off("connect", joinRoom);
-//             socket.off("disconnect", disconnect);
-//             socket.off("receive-message", receiveMessage);
-//             socket.off("typing", typing);
-//             socket.off("stop-typing", stopTyping);
-//             socket.off("message-error", handleError);
-
-//             socket.emit("stop-typing", {
-//                 userId: senderId,
-//                 receiverId
-//             });
-//         };
-
-//     }, [senderId, receiverId]);
-
-//     // 3. SEND MESSAGE
-//     const sendMessage = () => {
-//         if (!text.trim() || !receiverId) return;
-
-//         if (!socket.connected) {
-//             setError("Socket is disconnected");
-//             return;
-//         }
-
-//         setError("");
-
-//         socket.emit("send-message", {
-//             senderId,
-//             receiverId,
-//             text: text.trim()
-//         });
-
-//         socket.emit("stop-typing", {
-//             userId: senderId,
-//             receiverId
-//         });
-
-//         setText("");
-//     };
-
-//     // 4. HANDLE INPUT / TYPING
-//     const handleChange = (e) => {
-//         const value = e.target.value;
-
-//         setText(value);
-
-//         if (!socket.connected || !receiverId) return;
-
-//         socket.emit(
-//             value.trim() ? "typing" : "stop-typing",
-//             {
-//                 userId: senderId,
-//                 receiverId
-//             }
-//         );
-//     };
-
-//     // 5. SEARCH CONTACTS
-//     const filteredContacts = contacts.filter((user) => {
-//         const value = search.toLowerCase();
-
-//         return (
-//             user.name?.toLowerCase().includes(value) ||
-//             user.phone?.toLowerCase().includes(value) ||
-//             user.email?.toLowerCase().includes(value)
-//         );
-//     });
-
-//     if (!senderId) {
-//         return <h2>Please login first</h2>;
-//     }
-
-//     return (
-//         <div style={{
-//             display: "flex",
-//             height: "85vh",
-//             maxWidth: "1200px",
-//             margin: "20px auto",
-//             border: "1px solid #ddd",
-//             borderRadius: "10px",
-//             overflow: "hidden",
-//             fontFamily: "Arial, sans-serif"
-//         }}>
-
-//             {/* LEFT SIDEBAR */}
-//             <div style={{
-//                 width: "320px",
-//                 minWidth: "250px",
-//                 borderRight: "1px solid #ddd",
-//                 background: "#f8fafc",
-//                 display: "flex",
-//                 flexDirection: "column"
-//             }}>
-
-//                 <div style={{
-//                     padding: "18px",
-//                     background: "#075e54",
-//                     color: "white"
-//                 }}>
-//                     <h2 style={{ margin: 0 }}>Chats</h2>
-//                     <p style={{ marginBottom: 0 }}>
-//                         Logged in: {currentUserName}
-//                     </p>
-//                 </div>
-
-//                 <div style={{ padding: "12px" }}>
-//                     <input
-//                         type="text"
-//                         placeholder="Search name or number..."
-//                         value={search}
-//                         onChange={(e) => setSearch(e.target.value)}
-//                         style={{
-//                             width: "100%",
-//                             boxSizing: "border-box",
-//                             padding: "11px",
-//                             border: "1px solid #ddd",
-//                             borderRadius: "8px"
-//                         }}
-//                     />
-//                 </div>
-
-//                 <div style={{
-//                     flex: 1,
-//                     overflowY: "auto"
-//                 }}>
-
-//                     {loadingContacts && <p>Loading contacts...</p>}
-
-//                     {!loadingContacts && filteredContacts.length === 0 && (
-//                         <p style={{ padding: "15px" }}>
-//                             No other users found.
-//                         </p>
-//                     )}
-
-//                     {filteredContacts.map((user) => {
-//                         const id = user._id || user.id;
-//                         const selected =
-//                             String(receiverId) === String(id);
-
-//                         return (
-//                             <div
-//                                 key={id}
-//                                 onClick={() => navigate(`/chat/${id}`)}
-//                                 style={{
-//                                     padding: "15px",
-//                                     cursor: "pointer",
-//                                     background: selected ? "#dbeafe" : "white",
-//                                     borderBottom: "1px solid #eee"
-//                                 }}
-//                             >
-//                                 <strong>{user.name}</strong>
-
-//                                 <p style={{
-//                                     margin: "5px 0",
-//                                     color: "#64748b",
-//                                     fontSize: "13px"
-//                                 }}>
-//                                     {user.phone || "Number not added"}
-//                                 </p>
-
-//                                 <small style={{ color: "#64748b" }}>
-//                                     {user.email}
-//                                 </small>
-//                             </div>
-//                         );
-//                     })}
-//                 </div>
-//             </div>
-
-//             {/* RIGHT CHAT PANEL */}
-//             <div style={{
-//                 flex: 1,
-//                 display: "flex",
-//                 flexDirection: "column",
-//                 minWidth: 0,
-//                 background: "#fff"
-//             }}>
-
-//                 {!receiverId ? (
-//                     <div style={{
-//                         flex: 1,
-//                         display: "flex",
-//                         justifyContent: "center",
-//                         alignItems: "center",
-//                         color: "#64748b"
-//                     }}>
-//                         <h2>Select a user to start chatting</h2>
-//                     </div>
-//                 ) : (
-//                     <>
-//                         {/* CHAT HEADER */}
-//                         <div style={{
-//                             padding: "15px 20px",
-//                             borderBottom: "1px solid #ddd",
-//                             background: "#f8fafc"
-//                         }}>
-//                             <h3 style={{ margin: 0 }}>
-//                                 {receiver?.name || "Loading..."}
-//                             </h3>
-
-//                             <small>
-//                                 {receiver?.phone || ""}
-//                                 {" | "}
-//                                 {connected ? "Connected" : "Disconnected"}
-//                             </small>
-//                         </div>
-
-//                         {/* MESSAGES */}
-//                         <div style={{
-//                             flex: 1,
-//                             overflowY: "auto",
-//                             padding: "20px",
-//                             background: "#efeae2"
-//                         }}>
-
-//                             {messages.map((msg) => {
-//                                 const messageSender =
-//                                     msg.sender?._id ||
-//                                     msg.sender?.id ||
-//                                     msg.sender;
-
-//                                 const mine =
-//                                     String(messageSender) === String(senderId);
-
-//                                 const senderName = mine
-//                                     ? `You (${currentUserName})`
-//                                     : (msg.sender?.name || "User");
-
-//                                 return (
-//                                     <div
-//                                         key={msg._id}
-//                                         style={{
-//                                             display: "flex",
-//                                             justifyContent: mine
-//                                                 ? "flex-end"
-//                                                 : "flex-start",
-//                                             marginBottom: "12px"
-//                                         }}
-//                                     >
-//                                         <div style={{
-//                                             maxWidth: "70%",
-//                                             padding: "10px 14px",
-//                                             borderRadius: "10px",
-//                                             background: mine
-//                                                 ? "#d9fdd3"
-//                                                 : "white",
-//                                             color: "#111",
-//                                             overflowWrap: "anywhere"
-//                                         }}>
-//                                             <strong style={{
-//                                                 fontSize: "13px"
-//                                             }}>
-//                                                 {senderName}
-//                                             </strong>
-
-//                                             <p style={{
-//                                                 margin: "6px 0"
-//                                             }}>
-//                                                 {msg.text}
-//                                             </p>
-
-//                                             <small style={{
-//                                                 fontSize: "10px",
-//                                                 color: "#64748b"
-//                                             }}>
-//                                                 {msg.createdAt
-//                                                     ? new Date(msg.createdAt)
-//                                                         .toLocaleTimeString()
-//                                                     : ""}
-//                                             </small>
-//                                         </div>
-//                                     </div>
-//                                 );
-//                             })}
-
-//                             {messages.length === 0 && (
-//                                 <p style={{ textAlign: "center" }}>
-//                                     No messages. Start chatting!
-//                                 </p>
-//                             )}
-
-//                             {isTyping && (
-//                                 <p style={{ color: "#64748b" }}>
-//                                     {receiver?.name || "User"} is typing...
-//                                 </p>
-//                             )}
-//                         </div>
-
-//                         {/* MESSAGE INPUT */}
-//                         <div style={{
-//                             display: "flex",
-//                             gap: "10px",
-//                             padding: "15px",
-//                             borderTop: "1px solid #ddd"
-//                         }}>
-//                             <input
-//                                 type="text"
-//                                 value={text}
-//                                 placeholder="Enter message..."
-//                                 onChange={handleChange}
-//                                 onKeyDown={(e) => {
-//                                     if (e.key === "Enter") {
-//                                         sendMessage();
-//                                     }
-//                                 }}
-//                                 style={{
-//                                     flex: 1,
-//                                     minWidth: 0,
-//                                     padding: "12px",
-//                                     border: "1px solid #ddd",
-//                                     borderRadius: "8px"
-//                                 }}
-//                             />
-
-//                             <button
-//                                 onClick={sendMessage}
-//                                 disabled={!connected || !text.trim()}
-//                                 style={{
-//                                     padding: "10px 20px",
-//                                     background: "#075e54",
-//                                     color: "white",
-//                                     border: "none",
-//                                     borderRadius: "8px",
-//                                     cursor: "pointer"
-//                                 }}
-//                             >
-//                                 Send
-//                             </button>
-//                         </div>
-//                     </>
-//                 )}
-
-//                 {error && (
-//                     <p style={{
-//                         color: "red",
-//                         padding: "5px 15px"
-//                     }}>
-//                         {error}
-//                     </p>
-//                 )}
-//             </div>
-//         </div>
-//     );
-// }
-
-// export default Chat;
-
-
 import React, { useState, useRef, useEffect, useCallback } from "react";
 
 const ICE_SERVERS = {
@@ -566,7 +40,7 @@ const VideoCall = ({
     const isCurrentCall = useCallback((data) => {
         return (
             data &&
-            data.callId === callIdRef.current &&
+            String(data.callId) === String(callIdRef.current) &&
             String(data.from) === String(peerUserRef.current)
         );
     }, []);
@@ -628,55 +102,55 @@ const VideoCall = ({
         setCallType("video");
         setStatus("idle");
     }, [stopMedia, setStatus]);
-const getMedia = async (type) => {
-    if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error(
-            "Camera/microphone is not supported. Use localhost or HTTPS."
-        );
-    }
-
-    try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-            audio: true,
-            video: type === "video"
-                ? {
-                    facingMode: "user",
-                    width: { ideal: 640 },
-                    height: { ideal: 480 }
-                }
-                : false
-        });
-
-        return stream;
-
-    } catch (error) {
-        console.error(
-            "Media access error:",
-            error.name,
-            error.message
-        );
-
-        if (error.name === "NotReadableError") {
+    const getMedia = async (type) => {
+        if (!navigator.mediaDevices?.getUserMedia) {
             throw new Error(
-                "Camera is busy or cannot start. Close other apps using the camera and try again."
+                "Camera/microphone is not supported. Use localhost or HTTPS."
             );
         }
 
-        if (error.name === "NotAllowedError") {
-            throw new Error(
-                "Camera and microphone permission denied. Please allow access."
-            );
-        }
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                audio: true,
+                video: type === "video"
+                    ? {
+                        facingMode: "user",
+                        width: { ideal: 640 },
+                        height: { ideal: 480 }
+                    }
+                    : false
+            });
 
-        if (error.name === "NotFoundError") {
-            throw new Error(
-                "Camera or microphone device not found."
-            );
-        }
+            return stream;
 
-        throw error;
-    }
-};
+        } catch (error) {
+            console.error(
+                "Media access error:",
+                error.name,
+                error.message
+            );
+
+            if (error.name === "NotReadableError") {
+                throw new Error(
+                    "Camera is busy or cannot start. Close other apps using the camera and try again."
+                );
+            }
+
+            if (error.name === "NotAllowedError") {
+                throw new Error(
+                    "Camera and microphone permission denied. Please allow access."
+                );
+            }
+
+            if (error.name === "NotFoundError") {
+                throw new Error(
+                    "Camera or microphone device not found."
+                );
+            }
+
+            throw error;
+        }
+    };
 
     const addPendingCandidates = async (peer) => {
         const candidates = [...pendingCandidatesRef.current];
@@ -748,85 +222,98 @@ const getMedia = async (type) => {
     const startCall = async (type) => {
         if (statusRef.current !== "idle") return;
 
-        if (!currentUser?.id || !receiverId) {
+        const myUserId = String(
+            currentUser?.id ||
+            currentUser?._id ||
+            localStorage.getItem("userId") ||
+            ""
+        );
+
+        const targetUserId = String(receiverId || "");
+
+        if (!myUserId || !targetUserId) {
             alert("User information is missing.");
             return;
         }
-        if(!socket.connected){
-            alert("socket is disconnected please reconnect");
+
+        if (myUserId === targetUserId) {
+            alert("You cannot call yourself.");
+            return;
+        }
+
+        if (!socket.connected) {
+            alert("Socket disconnected. Please reconnect.");
             socket.connect();
             return;
         }
 
         try {
+            setStatus("calling")
+            setCallType(type)
             const stream = await getMedia(type);
-
             localStreamRef.current = stream;
-
-            const newCallId = `${currentUser.id}-${receiverId}-${Date.now()}`;
+            const newCallId =
+                `${myUserId}-${targetUserId}-${Date.now()}`;
 
             callIdRef.current = newCallId;
-            peerUserRef.current = String(receiverId);
+            peerUserRef.current = targetUserId;
             callTypeRef.current = type;
 
             setCallType(type);
             setStatus("calling");
 
-            // Notify receiver. Receiver will see Accept / Reject.
             socket.emit("call-user", {
-                to: receiverId,
+                to: targetUserId,
                 callId: newCallId,
                 callType: type,
-                callerName: currentUser.name || "Unknown User",
+                callerName: currentUser?.name || "Unknown User",
             });
+
         } catch (error) {
             console.error("Start call error:", error);
-            alert(
-                "Camera or microphone permission is required. Please check browser permissions."
-            );
+            alert(error.message || "Unable to start call.");
             resetCall();
         }
     };
-
     // Accept incoming call
-   const acceptCall = async () => {
-    if (!incomingCall) return;
+    const acceptCall = async () => {
+        if (!incomingCall) return;
 
-    const call = incomingCall;
+        const call = incomingCall;
 
-    try {
-        const type = call.callType || "video";
+        try {
+            const type = call.callType || "video";
 
-        const stream = await getMedia(type);
+            const stream = await getMedia(type);
 
-        localStreamRef.current = stream;
+            localStreamRef.current = stream;
 
-        peerUserRef.current = String(call.from);
-        callIdRef.current = call.callId;
-        callTypeRef.current = type;
+            peerUserRef.current = String(call.from);
+            callIdRef.current = call.callId;
+            callTypeRef.current = type;
 
-        setCallType(type);
-        setIncomingCall(null);
-        setStatus("connecting");
+            setCallType(type);
+            setIncomingCall(null);
+            setStatus("connecting");
 
-        socket.emit("accept-call", {
-            to: call.from,
-            callId: call.callId
-        });
+            socket.emit("accept-call", {
+                to: call.from,
+                callId: call.callId
+            });
 
-    } catch (error) {
-        console.error("Accept call error:", error);
+        } catch (error) {
+            console.error("Accept call error:", error);
 
-        socket.emit("reject-call", {
-            to: call.from,
-            callId: call.callId
-        });
+            socket.emit("reject-call", {
+                to: call.from,
+                callId: call.callId
+            });
 
-        resetCall();
+            resetCall();
 
-        alert(error.message || "Unable to accept call.");
-    }
-};
+            alert(error.message || "Unable to accept call.");
+        }
+    };
 
     // Reject incoming call
     const rejectCall = () => {
@@ -883,18 +370,65 @@ const getMedia = async (type) => {
     };
 
     useEffect(() => {
-        if (!socket || !currentUser?.id) return;
-        const userId = String(currentUser.id);
-        // join user personal socket io room
-         const joinCurrentuser =()=>{
-            socket.emit("join",userId);
-            console.log("call socket joined",userId);
-         }
+        if (!socket) return;
+
+        const userId = String(
+            currentUser?.id ||
+            currentUser?._id ||
+            localStorage.getItem("userId") ||
+            ""
+        );
+
+        if (!userId) {
+            console.error("Private call: user ID missing");
+            return;
+        }
+
+        const joinCurrentuser = () => {
+            if (!userId) {
+                console.error("Private call: user ID missing");
+                return;
+            }
+
+            if (!socket.connected) {
+                console.warn("Socket is not connected yet.");
+                return;
+            }
+
+            console.log("Joining private call socket:", userId);
+
+            socket.timeout(5000).emit("join", userId, (err, response) => {
+                if (err) {
+                    console.error(
+                        "Private call socket join acknowledgement timeout.",
+                        err
+                    );
+                    return;
+                }
+
+                if (response?.success === true) {
+                    console.log("PRIVATE CALL SOCKET JOIN SUCCESS:", {
+                        userId: response.userId,
+                        socketId: response.socketId,
+                    });
+                } else {
+                    console.error("PRIVATE CALL SOCKET JOIN FAILED:", {
+                        userId,
+                        response,
+                        message: response?.message || "No acknowledgement received",
+                    });
+                }
+            });
+        };
+
         const onIncomingCall = (data) => {
-            console.log("incoming call receoived",data);
-            if(!data?.from || !data?.callId) { 
-                console.error("invalid incoming call data");               
-                return};
+            console.log("Incoming call received:", data);
+
+            if (!data?.from || !data?.callId) {
+                console.error("Invalid incoming call data:", data);
+                return;
+            }
+
             if (statusRef.current !== "idle") {
                 socket.emit("reject-call", {
                     to: data.from,
@@ -903,17 +437,22 @@ const getMedia = async (type) => {
                 return;
             }
 
-            peerUserRef.current = String(data.from);
-            callIdRef.current = data.callId;
-            callTypeRef.current = data.callType || "video" ||"audio";
+            const incomingType =
+                data.callType === "audio" ? "audio" : "video";
 
-            setIncomingCall(data);
-            setCallType(data.callType || "video"|| "audio");
+            peerUserRef.current = String(data.from);
+            callIdRef.current = String(data.callId);
+            callTypeRef.current = incomingType;
+
+            setIncomingCall({
+                ...data,
+                callType: incomingType,
+            });
+
+            setCallType(incomingType);
             setStatus("ringing");
         };
-          socket.on("connect", joinCurrentuser);
-        socket.on("incoming-call", onIncomingCall);
- if(socket.connected){joinCurrentuser()}else{socket.connect()};
+
         const onCallAccepted = async (data) => {
             if (!isCurrentCall(data)) return;
 
@@ -996,6 +535,7 @@ const getMedia = async (type) => {
                     pendingCandidatesRef.current.push(data.candidate);
                     return;
                 }
+
                 await peer.addIceCandidate(
                     new RTCIceCandidate(data.candidate)
                 );
@@ -1009,16 +549,40 @@ const getMedia = async (type) => {
             resetCall();
         };
 
-      
+        const onCallError = (data) => {
+            console.error("Private call server error:", data);
+            alert(data?.message || "Unable to start call.");
+            resetCall();
+        };
+
+        const onCallMissed = (data) => {
+            if (!isCurrentCall(data)) return;
+
+            alert(data?.message || "User is offline.");
+            resetCall();
+        };
+
+        // Register socket listeners
+        socket.on("connect", joinCurrentuser);
+        socket.on("incoming-call", onIncomingCall);
         socket.on("call-accepted", onCallAccepted);
         socket.on("call-rejected", onCallRejected);
         socket.on("webrtc-offer", onOffer);
         socket.on("webrtc-answer", onAnswer);
         socket.on("webrtc-ice-candidate", onIceCandidate);
         socket.on("call-ended", onCallEnded);
+        socket.on("call-error", onCallError);
+        socket.on("call-missed", onCallMissed);
+
+        // Join if already connected, otherwise connect
+        if (socket.connected) {
+            joinCurrentuser();
+        } else {
+            socket.connect();
+        }
 
         return () => {
-                    socket.off("connect", joinCurrentuser);
+            socket.off("connect", joinCurrentuser);
             socket.off("incoming-call", onIncomingCall);
             socket.off("call-accepted", onCallAccepted);
             socket.off("call-rejected", onCallRejected);
@@ -1026,11 +590,19 @@ const getMedia = async (type) => {
             socket.off("webrtc-answer", onAnswer);
             socket.off("webrtc-ice-candidate", onIceCandidate);
             socket.off("call-ended", onCallEnded);
+            socket.off("call-error", onCallError);
+            socket.off("call-missed", onCallMissed);
 
             stopMedia();
         };
-    }, [socket, isCurrentCall, resetCall, setStatus, stopMedia,currentUser
-        ?.id,
+    }, [
+        socket,
+        currentUser?.id,
+        currentUser?._id,
+        isCurrentCall,
+        resetCall,
+        setStatus,
+        stopMedia,
     ]);
 
     return (

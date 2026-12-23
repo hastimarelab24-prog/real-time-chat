@@ -1,118 +1,128 @@
+
 import React from "react";
 import ChatWallpaper from "./chatWallpepar";
 
-const wallpapers=[
-    "#efeae2","#d9fdd3","#dbeafe","#fce7f3","#e9d5ff","#1f2937","#111827","#374151"
-]
-const ChatTheme = ({
-  theme,
-  onUpdate,
-  onClose,
-}) => {
-    const handleColorChange =(color)=>{
-        onUpdate({...theme,background:color,wallpaper:""})
+const wallpapers = [
+  "#efeae2",
+  "#d9fdd3",
+  "#dbeafe",
+  "#fce7f3",
+  "#e9d5ff",
+  "#1f2937",
+  "#111827",
+  "#374151",
+];
+
+const ChatTheme = ({ theme, onUpdate, onClose }) => {
+  const currentTheme = theme || {
+    mode: "light",
+    background: "#efeae2",
+    wallpaper: "",
+  };
+
+  const handleColorChange = (color) => {
+    if (typeof onUpdate !== "function") return;
+
+    onUpdate({
+      ...currentTheme,
+      background: color,
+      wallpaper: "",
+    });
+  };
+
+  const handleModeChange = (mode) => {
+    if (typeof onUpdate !== "function") return;
+
+    onUpdate({
+      ...currentTheme,
+      mode,
+    });
+  };
+
+  const handleImageChange = (e) => {
+    const file = e.target.files?.[0];
+
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      alert("Please select an image.");
+      e.target.value = "";
+      return;
     }
-    const handleModelChange =(mode)=>{
-        onUpdate({...theme,mode,})
+
+    if (file.size > 3 * 1024 * 1024) {
+      alert("Please select an image smaller than 3 MB.");
+      e.target.value = "";
+      return;
     }
-    const handleImageChange =(e)=>{
-        const file = e.target.files?.[0];
-        if(!file) return;
-        if(!file.type.startsWith("image/")){
-            alert("please select an image.")
-            return;
 
-        }
-        if(file.size > 3 *1024*1024){
-            alert("please select an image samller than 3 Mb")
-            e.target.value="";
-            return ;
-        }
-        const reader = new FileReader();
-        reader.onload =()=>{
-            onUpdate({...theme,wallpaper:reader.result})
-        }
-        reader.readAsDataURL(file)
-        e.target.value ="";
-    }
-    const handleReset =()=>{
-        onUpdate({mode:"light",background:"#efeae2",wallpaper:"",})
-    }
-//   return (
-//     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-//       <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
+    const reader = new FileReader();
 
-//         <div className="mb-5 flex items-center justify-between">
-//           <h2 className="text-xl font-bold">
-//             Chat Theme
-//           </h2>
+    reader.onload = () => {
+      if (typeof onUpdate === "function") {
+        onUpdate({
+          ...currentTheme,
+          wallpaper: reader.result,
+        });
+      }
+    };
 
-//           <button onClick={onClose}>✕</button>
-//         </div>
+    reader.onerror = () => {
+      alert("Unable to read image.");
+    };
 
-//         <h3 className="mb-3 font-semibold">
-//           Select Theme
-//         </h3>
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
 
-//         <div className="mb-5 flex gap-3">
-//           {["light", "dark"].map((mode) => (
-//             <button
-//               key={mode}
-//               onClick={() => onUpdate({ mode })}
-//               className={`flex-1 rounded-xl border p-3 capitalize ${
-//                 theme.mode === mode
-//                   ? "border-green-500 bg-green-50"
-//                   : "border-gray-200"
-//               }`}
-//             >
-//               {mode}
-//             </button>
-//           ))}
-//         </div>
+  const handleReset = () => {
+    if (typeof onUpdate !== "function") return;
 
-//         <h3 className="mb-3 font-semibold">
-//           Chat Wallpaper
-//         </h3>
-
-//         <ChatWallpaper
-//           selected={theme.background}
-//           onSelect={(background) =>
-//             onUpdate({ background })
-//           }
-//         />
-
-//         <button
-//           onClick={() =>
-//             onUpdate({
-//               mode: "light",
-//               background: "#efeae2",
-//               wallpaper: "",
-//             })
-//           }
-//           className="mt-5 w-full rounded-xl bg-green-600 p-3 font-semibold text-white"
-//         >
-//           Reset Theme
-//         </button>
-
-//       </div>
-//     </div>
-//   );
-// };
-
-// export default ChatTheme;
+    onUpdate({
+      mode: "light",
+      background: "#efeae2",
+      wallpaper: "",
+    });
+  };
 
   return (
     <div className="theme-modal-overlay">
       <div className="theme-modal">
-        <h2>Chat Wallpaper</h2>
+        <div className="flex items-center justify-between">
+          <h2>Chat Theme</h2>
 
-        <button onClick={() => handleModeChange("light")}>
-          Light
-        </button>
+          <button type="button" onClick={onClose}>
+            ✕
+          </button>
+        </div>
 
-        <button onClick={() => handleModeChange("dark")}>
-          Dark
-        </button>
+        <h3>Choose Mode</h3>
+
+        <div className="flex gap-3">
+          <button
+            type="button"
+            onClick={() => handleModeChange("light")}
+            className={
+              currentTheme.mode === "light"
+                ? "border-2 border-green-500"
+                : ""
+            }
+          >
+            Light
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleModeChange("dark")}
+            className={
+              currentTheme.mode === "dark"
+                ? "border-2 border-green-500"
+                : ""
+            }
+          >
+            Dark
+          </button>
+        </div>
 
         <h3>Choose Background</h3>
 
@@ -135,6 +145,10 @@ const ChatTheme = ({
           accept="image/*"
           onChange={handleImageChange}
         />
+
+        <button type="button" onClick={handleReset}>
+          Reset Theme
+        </button>
 
         <button type="button" onClick={onClose}>
           Done

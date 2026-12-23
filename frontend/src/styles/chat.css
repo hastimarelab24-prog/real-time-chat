@@ -793,3 +793,324 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+
+
+/* WhatsApp style message reactions */
+
+.message-reactions-area {
+  position: relative;
+  margin-top: 5px;
+}
+
+/* Reaction toolbar hidden by default */
+.quick-reactions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+
+  padding: 7px 10px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 30px;
+
+  box-shadow: 0 3px 15px rgba(0, 0, 0, 0.15);
+
+  z-index: 50;
+  white-space: nowrap;
+
+  animation: reactionPopup 0.15s ease;
+}
+
+@keyframes reactionPopup {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.quick-reaction,
+.reaction-add-button {
+  width: 30px;
+  height: 30px;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+
+  font-size: 19px;
+  cursor: pointer;
+  transition: 0.15s ease;
+}
+
+.quick-reaction:hover,
+.reaction-add-button:hover {
+  background: #e9edf2;
+  transform: scale(1.18);
+}
+
+.quick-reaction.active {
+  background: #e7f0ff;
+}
+
+/* Emoji picker */
+.emoji-picker-container {
+  position: absolute;
+  bottom: calc(100% + 45px);
+  right: 0;
+  z-index: 100;
+}
+
+/* Selected reaction chips */
+.reaction-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.reaction-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+
+  min-width: 38px;
+  padding: 3px 8px;
+
+  border: 1px solid #d9e0e7;
+  border-radius: 18px;
+
+  background: #ffffff;
+  color: #222222;
+
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.reaction-count.my-reaction {
+  background: #e7f0ff;
+  border-color: #2878e8;
+}
+
+/* Message click hint */
+.message-bubble {
+  cursor: pointer;
+}
+.message-bubble {
+  position: relative;
+  cursor: pointer;
+}
+
+.message-reactions-area {
+  position: relative;
+  margin-top: 5px;
+}
+
+.quick-reactions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  width: fit-content;
+  background: #ffffff;
+  border-radius: 25px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
+  animation: reactionPopup 0.18s ease;
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  z-index: 100;
+}
+
+.quick-reaction,
+.reaction-add-button {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 20px;
+  padding: 3px;
+  border-radius: 50%;
+}
+
+.quick-reaction:hover,
+.reaction-add-button:hover {
+  background: #e9edf2;
+  transform: scale(1.2);
+}
+
+.quick-reaction.active {
+  background: #dbeafe;
+}
+
+.emoji-picker-container {
+  position: absolute;
+  right: 0;
+  bottom: 40px;
+  z-index: 200;
+}
+
+.reaction-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.reaction-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 1px solid #ddd;
+  border-radius: 18px;
+  background: white;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.reaction-count.my-reaction {
+  background: #e7f0ff;
+  border-color: #2878e8;
+}
+
+@keyframes reactionPopup {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+
+/* Message bubble */
+.message-bubble {
+  position: relative;
+  overflow: visible;
+}
+
+/* Reaction area */
+.message-reactions-area {
+  position: relative;
+  margin-top: 5px;
+}
+
+/* Quick reaction toolbar */
+.quick-reactions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: max-content;
+  max-width: 100%;
+  padding: 6px 9px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 30px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.16);
+  animation: reactionAppear 0.15s ease-out;
+  position: relative;
+  z-index: 5;
+}
+
+.quick-reaction,
+.reaction-add-button {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 21px;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.quick-reaction:hover,
+.reaction-add-button:hover {
+  background: #f0f2f5;
+  transform: scale(1.2);
+}
+
+.quick-reaction.active {
+  background: #dbeafe;
+  outline: 2px solid #3b82f6;
+}
+
+.reaction-add-button {
+  font-size: 22px;
+  font-weight: bold;
+  color: #555;
+}
+
+/* Emoji picker */
+.emoji-picker-container {
+  position: absolute;
+  bottom: 42px;
+  right: 0;
+  z-index: 100;
+}
+
+/* Selected reactions */
+.reaction-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.reaction-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 38px;
+  padding: 3px 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 20px;
+  background: #ffffff;
+  cursor: pointer;
+  font-size: 14px;
+  color: #333;
+}
+
+.reaction-count:hover {
+  background: #f3f4f6;
+}
+
+.reaction-count.my-reaction {
+  border: 1px solid #3b82f6;
+  background: #eaf2ff;
+}
+
+/* Picker animation */
+@keyframes reactionAppear {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.95);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}

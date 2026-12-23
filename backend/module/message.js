@@ -73,6 +73,23 @@ const messageSchema = new mongoose.Schema({
             ref: "AuthUser"
         }
     ],
+    reactions: [
+        {
+            userId: {
+                type: mongoose.Schema.Types.ObjectId,
+                ref: "user",
+                required: true,
+            },
+            emoji: {
+                type: String,
+                required: true,
+            },
+            createdAt: {
+                type: Date,
+                default: Date.now,
+            },
+        },
+    ],
 
     deletedForEveryone: {
         type: Boolean,
