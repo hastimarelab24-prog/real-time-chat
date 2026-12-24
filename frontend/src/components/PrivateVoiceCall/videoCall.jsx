@@ -180,15 +180,23 @@ const VideoCall = ({
             });
         }
 
-        peer.ontrack = (event) => {
-            const stream = event.streams?.[0];
+        peer.ontrack = async (event) => {
+            console.log("remote track received", {
+                kind: event.track?.kind, stream: event.streams?.length, readyState: event.track.readyState
+            });
 
-            if (stream) {
-                remoteStreamRef.current = stream;
+            const stream = event.streams?.[0] || new MediaStream([event.track]);
+            remoteStreamRef.current = stream;
+            if (remoteStreamRef.curren) {
+                remoteStreamRef.current.srcObject = stream;
+                try {
+                    await remoteVideoRef.current.play();
+                } catch (err) {
+                    console.warn("remote video autoplay blocked", err);
 
-                if (remoteVideoRef.current) {
-                    remoteVideoRef.current.srcObject = stream;
                 }
+
+
             }
         };
 
@@ -203,6 +211,8 @@ const VideoCall = ({
         };
 
         peer.onconnectionstatechange = () => {
+            console.log("webrtc connection state", peer.connectionState);
+
             if (peer.connectionState === "connected") {
                 setStatus("connected");
             }
@@ -211,6 +221,8 @@ const VideoCall = ({
                 peer.connectionState === "failed" ||
                 peer.connectionState === "closed"
             ) {
+                console.error("webrtc connection failed");
+                alert("call connection failed.please try again")
                 resetCall();
             }
         };
@@ -252,6 +264,9 @@ const VideoCall = ({
             setCallType(type)
             const stream = await getMedia(type);
             localStreamRef.current = stream;
+            if (localVideoRef.current) {
+                localVideoRef.current.srcObject = stream;
+            }
             const newCallId =
                 `${myUserId}-${targetUserId}-${Date.now()}`;
 
@@ -664,52 +679,85 @@ const VideoCall = ({
             )}
 
             {/* Active call window */}
-            {callStatus !== "idle" && callStatus !== "ringing" && (
-                <div className="active-call-overlay">
-                    <div className="active-call-window">
-                        <div className="active-call-header">
-                            <div>
-                                <strong>
-                                    {callType === "video" ? "Video Call" : "Voice Call"}
-                                </strong>
 
-                                <small>
+            {/* Active call window */}
+            {callStatus !== "idle" && callStatus !== "ringing" && (
+                <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/90 p-3 sm:p-6">
+
+                    <div className="flex h-full max-h-[850px] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-gray-950 shadow-2xl">
+
+                        {/* Header */}
+                        <div className="flex items-center justify-between border-b border-white/10 px-4 py-3 text-white sm:px-6">
+                            <div>
+                                <h2 className="text-lg font-semibold">
+                                    {callType === "video" ? "Video Call" : "Voice Call"}
+                                </h2>
+
+                                <p className="text-sm text-gray-400">
                                     {callStatus === "calling" && `Calling ${receiverName}...`}
                                     {callStatus === "connecting" && "Connecting..."}
                                     {callStatus === "connected" && "Connected"}
-                                </small>
+                                </p>
                             </div>
 
-                            <span className="call-status-indicator">
-                                {callStatus === "connected" ? "● Connected" : "●"}
+                            <span className={`text-sm font-medium ${callStatus === "connected"
+                                    ? "text-green-400"
+                                    : "text-yellow-400"
+                                }`}>
+                                ● {callStatus}
                             </span>
                         </div>
 
+                        {/* Video area */}
                         {callType === "video" ? (
-                            <div className="video-stream-container">
+                            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-gray-900">
+
+                                {/* Remote user's camera */}
                                 <video
                                     ref={remoteVideoRef}
                                     autoPlay
                                     playsInline
-                                    className="remote-video"
+                                    className="absolute inset-0 h-full w-full bg-gray-900 object-contain"
                                 />
 
-                                <video
-                                    ref={localVideoRef}
-                                    autoPlay
-                                    muted
-                                    playsInline
-                                    className="local-video"
-                                />
+                                {/* Waiting for remote video */}
+                                {!remoteStreamRef.current && (
+                                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 text-white">
+                                        <div className="flex h-20 w-20 items-center justify-center rounded-full bg-gray-700 text-3xl">
+                                            {receiverName?.charAt(0)?.toUpperCase() || "U"}
+                                        </div>
+                                        <p className="text-sm text-gray-300">
+                                            Waiting for {receiverName}'s camera...
+                                        </p>
+                                    </div>
+                                )}
+
+                                {/* Your local camera */}
+                                <div className="absolute bottom-4 right-4 z-10 h-28 w-36 overflow-hidden rounded-xl border-2 border-white/70 bg-gray-800 shadow-xl sm:bottom-6 sm:right-6 sm:h-44 sm:w-60">
+                                    <video
+                                        ref={localVideoRef}
+                                        autoPlay
+                                        muted
+                                        playsInline
+                                        className="h-full w-full -scale-x-100 object-cover"
+                                    />
+
+                                    <span className="absolute bottom-1 left-2 rounded bg-black/60 px-2 py-1 text-xs text-white">
+                                        You
+                                    </span>
+                                </div>
                             </div>
                         ) : (
-                            <div className="voice-call-display">
-                                <div className="voice-call-avatar">
-                                    {receiverName.charAt(0).toUpperCase()}
+                            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 bg-gray-900 text-white">
+                                <div className="flex h-28 w-28 items-center justify-center rounded-full bg-blue-600 text-4xl font-bold">
+                                    {receiverName?.charAt(0)?.toUpperCase() || "U"}
                                 </div>
 
-                                <h3>{receiverName}</h3>
-                                <p>
+                                <h3 className="text-xl font-semibold">
+                                    {receiverName}
+                                </h3>
+
+                                <p className="text-gray-400">
                                     {callStatus === "connected"
                                         ? "Voice call connected"
                                         : "Calling..."}
@@ -723,11 +771,16 @@ const VideoCall = ({
                             </div>
                         )}
 
-                        <div className="active-call-controls">
+                        {/* Call controls */}
+                        <div className="flex flex-wrap items-center justify-center gap-3 border-t border-white/10 bg-gray-950 px-3 py-5">
+
                             <button
                                 type="button"
                                 onClick={toggleMute}
-                                className={isMuted ? "control-active" : ""}
+                                className={`rounded-full px-5 py-3 text-sm font-semibold text-white transition ${isMuted
+                                        ? "bg-yellow-600 hover:bg-yellow-700"
+                                        : "bg-gray-700 hover:bg-gray-600"
+                                    }`}
                             >
                                 {isMuted ? "🔇 Unmute" : "🎙 Mute"}
                             </button>
@@ -736,7 +789,10 @@ const VideoCall = ({
                                 <button
                                     type="button"
                                     onClick={toggleCamera}
-                                    className={isCameraOff ? "control-active" : ""}
+                                    className={`rounded-full px-5 py-3 text-sm font-semibold text-white transition ${isCameraOff
+                                            ? "bg-yellow-600 hover:bg-yellow-700"
+                                            : "bg-gray-700 hover:bg-gray-600"
+                                        }`}
                                 >
                                     {isCameraOff ? "📷 Camera On" : "📷 Camera Off"}
                                 </button>
@@ -745,7 +801,7 @@ const VideoCall = ({
                             <button
                                 type="button"
                                 onClick={endCall}
-                                className="end-call-button"
+                                className="rounded-full bg-red-600 px-7 py-3 text-sm font-bold text-white transition hover:bg-red-700"
                             >
                                 ☎ End Call
                             </button>
@@ -753,6 +809,7 @@ const VideoCall = ({
                     </div>
                 </div>
             )}
+
         </div>
     );
 };

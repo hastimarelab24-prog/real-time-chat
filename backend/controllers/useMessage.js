@@ -23,15 +23,22 @@ const getRoomId = (user1, user2) => {
 };
 
 // sende message to all connected devices
+
+// Send message to all connected devices of both users
 const emitMessageToUsers = (io, senderId, receiverId, message) => {
-    {
-        if (!io) {
-            console.log("socket Io is not initialized");
-            return;
-        }
-        io.to(String(senderId)).to(String(receiverId)).emit("receiver-message", message)
+    if (!io) {
+        console.log("Socket IO is not initialized");
+        return;
     }
-}
+
+    io.to(String(senderId))
+        .to(String(receiverId))
+        .emit("receive-message", message);
+
+    console.log("LIVE MESSAGE SENT:", message._id);
+};
+
+
 
 // Validate user IDs
 const validateUserIds = (senderId, receiverId) => {
@@ -173,14 +180,14 @@ const replyToMessage = async (req, res) => {
             Message.findById(replyMessage._id)
         );
 
-const io = getIO();
+        const io = getIO();
 
-emitMessageToUsers(
-    io,
-    senderId,
-    receiverId,
-    populatedReply
-);
+        emitMessageToUsers(
+            io,
+            senderId,
+            receiverId,
+            populatedReply
+        );
         // if (io) {
         //     io.to(getRoomId(senderId, receiverId))
         //         .emit("receive-message", populatedReply);
@@ -583,7 +590,7 @@ const upload = async (req, res) => {
         );
 
         const io = getIO()
-emitMessageToUsers(io, senderId, receiverId, savedMessage);
+        emitMessageToUsers(io, senderId, receiverId, savedMessage);
         return res.status(201).json({
             success: true,
             message: "Image uploaded successfully",
@@ -637,7 +644,7 @@ const uploadFile = async (req, res) => {
         );
 
         const io = getIO()
-emitMessageToUsers(io, senderId, receiverId, savedMessage);
+        emitMessageToUsers(io, senderId, receiverId, savedMessage);
         return res.status(201).json({
             success: true,
             message: "File uploaded successfully",
@@ -703,7 +710,7 @@ const uploadMultipleFiles = async (req, res) => {
         ]);
         const io = getIO()
         savedMessages.forEach((message) => {
-emitMessageToUsers(io, senderId, receiverId, savedMessage);
+            emitMessageToUsers(io, senderId, receiverId, message);
         })
         return res.status(201).json({
             success: true,

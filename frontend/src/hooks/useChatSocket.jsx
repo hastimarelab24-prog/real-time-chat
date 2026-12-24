@@ -20,16 +20,28 @@ const useChatSocket = ({
   useEffect(() => {
     if (!senderId) return;
 
-    const joinSocket = () => {
-      socket.emit("join", senderId);
 
-      if (receiverId) {
-        socket.emit("join-chat", {
-          userId: senderId,
-          receiverId,
-        });
-      }
+    const joinSocket = () => {
+      socket.emit("join", senderId, (response) => {
+        if (!response?.success) {
+          console.error(
+            "Socket join failed:",
+            response?.message || "Unknown error"
+          );
+          return;
+        }
+
+        console.log("USER SOCKET JOINED:", response.userId);
+
+        if (receiverId) {
+          socket.emit("join-chat", {
+            userId: senderId,
+            receiverId,
+          });
+        }
+      });
     };
+
 
     const handleOnlineUsers = (users) => {
       if (!Array.isArray(users)) return;
@@ -51,6 +63,8 @@ const useChatSocket = ({
     };
 
     const handleIncoming = (message) => {
+      console.log("LIVE MESSAGE RECEIVED:", message);
+
       const messageSender = String(
         message?.senderId?._id || message?.senderId || ""
       );
@@ -97,7 +111,7 @@ const useChatSocket = ({
     socket.on("connect", joinSocket);
     socket.on("online-users", handleOnlineUsers);
     socket.on("user-status", handleUserStatus);
-    socket.on("receive-message", handleIncoming);
+    socket.on("receiver-message", handleIncoming);
     socket.on("message-status", handleMessageStatus);
     socket.on("message-deleted", handleMessageDeleted);
     socket.on("typing", handleTyping);

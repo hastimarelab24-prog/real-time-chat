@@ -13,6 +13,7 @@ const connectDB = require("./config/db");
 const logger = require("./Middleware/logger");
 const errorMiddleware = require("./Middleware/errorMiddleware");
 
+const callRoutes = require("./router/callRouter");
 const userRoutes = require("./router/userRouter");
 const messageRoutes = require("./router/userMessage");
 const groupRoutes = require("./router/groupRoutes");
@@ -21,15 +22,16 @@ const { initializeSocket } = require("./socket/socket");
 
 const app = express();
 
+// Allowed frontend origins
 const allowedOrigins = [
   "http://localhost:3000",
   "http://127.0.0.1:3000",
+  "http://192.168.1.8:3000",
   "http://192.168.1.10:3000",
-];
+  process.env.FRONTEND_URL,
+].filter(Boolean);
 
-const server = http.createServer(app);
-
-// CORS
+// Express CORS
 app.use(
   cors({
     origin: allowedOrigins,
@@ -38,6 +40,7 @@ app.use(
   })
 );
 
+// Middleware
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -52,7 +55,9 @@ app.use(logger);
 app.use("/api/groups", groupRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/messages", messageRoutes);
+app.use("/api/calls", callRoutes);
 
+// API health check
 app.get("/", (req, res) => {
   res.json({
     success: true,
@@ -60,19 +65,25 @@ app.get("/", (req, res) => {
   });
 });
 
-// 404
+// 404 Handler
 app.use((req, res, next) => {
   const error = new Error("Route not found");
   error.statusCode = 404;
   next(error);
 });
 
+// Error Handler
 app.use(errorMiddleware);
-// Keep your existing middleware and routes.
 
+// Create HTTP server FIRST
+const server = http.createServer(app);
+
+// Initialize Socket.IO ONLY ONCE
 const io = initializeSocket(server);
+
 app.set("io", io);
 
+// Start server
 const startServer = async () => {
   try {
     await connectDB();

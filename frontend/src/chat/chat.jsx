@@ -94,7 +94,9 @@ const Chat = () => {
   const { getTheme, updateTheme } = useChatTheme();
 
   const [showTheme, setShowTheme] = useState(false);
-  const theme = getTheme(receiverId);
+  const themeChatId = selectedGroup ? String(selectedGroup._id || selectedGroup.id || selectedGroup.groupId || "")
+    : String(receiverId || "")
+  const theme = getTheme(themeChatId);
 
   const imageInputRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -575,20 +577,32 @@ const Chat = () => {
 
   // JOIN AND LEAVE GROUP SOCKET ROOM
 
+
   useEffect(() => {
     const groupId = selectedGroup?._id;
 
-    if (!groupId) return;
+    if (!groupId || !senderId) return;
 
     const selectedId = String(groupId);
 
     const joinGroup = () => {
-      if (senderId) {
-        socket.emit("join", senderId);
-      }
+      console.log("JOINING USER:", senderId);
 
-      socket.emit("join-group", {
-        groupId: selectedId,
+      socket.emit("join", senderId, (response) => {
+        if (!response?.success) {
+          console.error("USER JOIN FAILED:", response);
+          return;
+        }
+
+        console.log("USER JOIN SUCCESS:", response);
+
+        socket.emit(
+          "join-group",
+          { groupId: selectedId },
+          (groupResponse) => {
+            console.log("GROUP JOIN RESPONSE:", groupResponse);
+          }
+        );
       });
     };
 
@@ -609,6 +623,7 @@ const Chat = () => {
       }
     };
   }, [selectedGroup?._id, senderId]);
+
 
   // RECEIVE GROUP MESSAGES + CALL HISTORY
 
@@ -984,13 +999,10 @@ const Chat = () => {
   };
 
   // SEND PRIVATE MESSAGE
-
   const handleSendMessage = async (event) => {
     event.preventDefault();
 
-    const text = String(
-      message ?? ""
-    ).trim();
+    const text = String(message ?? "").trim();
 
     if (!text || !receiverId) return;
 
@@ -1013,12 +1025,8 @@ const Chat = () => {
       setReplyingTo(null);
       setEditingMessage(null);
 
-      await fetchMessages();
     } catch (err) {
-      console.error(
-        "Message submit error:",
-        err
-      );
+      console.error("Message submit error:", err);
     }
   };
 
@@ -1516,6 +1524,15 @@ const Chat = () => {
             ? "dark-theme"
             : "light-theme"
             }`}
+          style={{
+            backgroundColor: theme.background || "#efeae2",
+            backgroundImage: theme.wallpaper
+              ? `url("${theme.wallpaper}")`
+              : "none",
+            backgroundSize: "cover",
+            backgroundPosition: "center",
+            backgroundRepeat: "no-repeat",
+          }}
         >
           {/* GROUP CHAT */}
 
@@ -1876,12 +1893,9 @@ const Chat = () => {
           {showTheme && (
             <ChatTheme
               theme={theme}
-              onUpdate={(newTheme) => updateTheme(
-                selectedGroup
-                  ? selectedGroup._id
-                  : receiverId,
-                newTheme
-              )}
+              onUpdate={(newTheme) =>
+                updateTheme(themeChatId, newTheme)
+              }
               onClose={() => setShowTheme(false)}
             />
           )}

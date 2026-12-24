@@ -9,6 +9,7 @@ import Register from "./pages/Register";
 import Chat from "./chat/chat";
 import { ChatThemeProvider } from "./context/ChatThemeContext";
 import GroupPage from "./pages/group/GroupPage";
+import Call from "./pages/call"
 
 function App() {
 
@@ -21,6 +22,7 @@ function App() {
                     <Route path="/login" element={<Login />} />
                     <Route path="/register" element={<Register />} />
                     <Route path="/chat" element={<Chat />} />
+                    {/* <Route path="/calls" element={<Call />} /> */}
                     <Route path="/chat/:chatId" element={<Chat />} />
                     <Route path="/groups" element={<GroupPage />} />
                     {/* <Route path="/groups" element={<GroupPage />} /> */}

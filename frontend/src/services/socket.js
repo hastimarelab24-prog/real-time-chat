@@ -16,42 +16,49 @@
 
 import { io } from "socket.io-client";
 
-const socket = io("http://localhost:5000", {
+const SOCKET_URL =
+  process.env.REACT_APP_SOCKET_URL ||
+  `${window.location.protocol}//${window.location.hostname}:5000`;
+
+const socket = io(SOCKET_URL, {
   path: "/socket.io",
   autoConnect: false,
   transports: ["websocket", "polling"],
   reconnection: true,
   reconnectionAttempts: Infinity,
   reconnectionDelay: 1000,
+  reconnectionDelayMax: 5000,
+  timeout: 20000,
+  withCredentials: true,
 });
 
 socket.on("connect", () => {
-  console.log("Socket connected:", socket.id);
-});
-
-socket.on("connect_error", (error) => {
-  console.error("Socket connection error:", error.message);
+  console.log("SOCKET CONNECTED:", socket.id);
 });
 
 socket.on("disconnect", (reason) => {
-  console.log("Socket disconnected:", reason);
+  console.log("SOCKET DISCONNECTED:", reason);
 });
 
-// DEBUG: Detect invalid Socket.IO listeners
-const originalOn = socket.on.bind(socket);
+socket.on("connect_error", (error) => {
+  console.error("SOCKET CONNECTION ERROR:", error.message);
+});
 
-socket.on = (event, listener) => {
-  if (typeof listener !== "function") {
-    console.error("INVALID SOCKET LISTENER:", {
-      event,
-      listener,
-      type: typeof listener,
-    });
-    console.trace("Invalid socket.on registration");
-    return socket;
-  }
+// // DEBUG: Detect invalid Socket.IO listeners
+// const originalOn = socket.on.bind(socket);
 
-  return originalOn(event, listener);
-};
+// socket.on = (event, listener) => {
+//   if (typeof listener !== "function") {
+//     console.error("INVALID SOCKET LISTENER:", {
+//       event,
+//       listener,
+//       type: typeof listener,
+//     });
+//     console.trace("Invalid socket.on registration");
+//     return socket;
+//   }
+
+//   return originalOn(event, listener);
+// };
 
 export default socket;

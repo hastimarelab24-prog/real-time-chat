@@ -46,13 +46,20 @@ const MessageInput = ({
     }, 0);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async(e) => {
     e.preventDefault();
-    if (isEmpty || sending) return;
-
-    onSend?.(e);
-    setMessage?.("");
+    const text = messageText.trim();
+    if (!text || sending) return;
+    try{
+      await onSend?.(e);
+  setMessage?.("");
     setShowPicker(false);
+    }catch(err){
+      console.error("message send failed",err);
+      
+    }
+    
+  
   };
 
   return (

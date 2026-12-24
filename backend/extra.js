@@ -1,159 +1,106 @@
 
-  // HANDLE PRIVATE AND GROUP MESSAGE REACTIONS
-  const updateMessageReactions = useCallback((data) => {
-    if (!data?.messageId || !Array.isArray(data.reactions)) return;
+const mongoose = require("mongoose");
 
-    const messageId = String(data.messageId);
+const Message = require("../module/message");
+const GroupMessage = require("../module/groupMessage");
+const Group = require("../module/group");
 
-    if (data.groupId) {
-      setGroupMessages((previous) =>
-        previous.map((item) =>
-          String(item._id) === messageId
-            ? { ...item, reactions: data.reactions }
-            : item
-        )
-      );
-    } else {
-      setMessages((previous) =>
-        previous.map((item) =>
-          getMessageId(item) === messageId
-            ? { ...item, reactions: data.reactions }
-            : item
-        )
-      );
-    }
-  }, [setMessages]);
-
-  useEffect(() => {
-    socket.on("message-reaction-updated", updateMessageReactions);
-    socket.on("group-message-reaction-updated", updateMessageReactions);
-
-    return () => {
-      socket.off("message-reaction-updated", updateMessageReactions);
-      socket.off("group-message-reaction-updated", updateMessageReactions);
-    };
-  }, [updateMessageReactions]);
-
-
-
-
-
-const handleReactToMessage = useCallback((item, emoji) => {
-  if (!item?._id || !senderId || !socket.connected) return;
-
-  const groupId = selectedGroup?._id;
-
-  socket.emit(
-    groupId ? "react-to-group-message" : "react-to-message",
-    {
-      messageId: String(item._id),
-      userId: String(senderId),
-      emoji,
-      ...(groupId ? { groupId: String(groupId) } : {}),
-    }
-  );
-}, [senderId, selectedGroup?._id]);
-
-
-// PRIVATE MESSAGE REACTIONS
-socket.on("react-to-message", async ({ messageId, emoji } = {}) => {
+exports.getAllCalls = async (req, res) => {
   try {
-    const userId = String(socket.userId || "");
+    const { userId } = req.params;
 
-    if (
-      !userId ||
-      !isValidId(userId) ||
-      !isValidId(messageId) ||
-      typeof emoji !== "string" ||
-      !emoji.trim() ||
-      emoji.length > 20
-    ) {
-      return socket.emit("reaction-error", {
-        message: "Invalid reaction data",
+    if (!mongoose.Types.ObjectId.isValid(userId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid user ID",
       });
     }
 
-    // Find the private message
-    const message = await Message.findById(messageId);
+    // PRIVATE CALL HISTORY
+    const privateCalls = await Message.find({
+      messageType: "call",
+      $and: [
+        {
+          $or: [
+            { senderId: userId },
+            { receiverId: userId },
+          ],
+        },
+        {
+          deletedFor: { $ne: userId },
+        },
+      ],
+    })
+      .populate("senderId", "name email")
+      .populate("receiverId", "name email")
+      .lean();
 
-    if (!message) {
-      return socket.emit("reaction-error", {
-        message: "Message not found",
-      });
-    }
+    // GET GROUPS WHERE USER IS A MEMBER
+    const userGroups = await Group.find({
+      members: userId,
+    })
+      .select("_id name")
+      .lean();
 
-    // Only sender or receiver can react
-    const isParticipant =
-      String(message.senderId) === userId ||
-      String(message.receiverId) === userId;
+    const groupIds = userGroups.map((group) => group._id);
 
-    if (!isParticipant) {
-      return socket.emit("reaction-error", {
-        message: "You cannot react to this message",
-      });
-    }
+    // GROUP CALL HISTORY
+    const groupCalls = groupIds.length
+      ? await GroupMessage.find({
+          groupId: { $in: groupIds },
+          messageType: "call",
+          deletedForEveryone: { $ne: true },
+        })
+          .populate("senderId", "name email")
+          .populate("groupId", "name")
+          .lean()
+      : [];
 
-    if (message.deletedForEveryone) {
-      return socket.emit("reaction-error", {
-        message: "Cannot react to a deleted message",
-      });
-    }
+    // FORMAT PRIVATE CALLS
+    const formattedPrivateCalls = privateCalls.map((call) => ({
+      ...call,
+      callScope: "private",
+      displayName:
+        String(call.senderId?._id) === String(userId)
+          ? call.receiverId?.name || "Unknown User"
+          : call.senderId?.name || "Unknown User",
+      direction:
+        String(call.senderId?._id) === String(userId)
+          ? "outgoing"
+          : "incoming",
+      sortDate: call.callStartedAt || call.createdAt,
+    }));
 
+    // FORMAT GROUP CALLS
+    const formattedGroupCalls = groupCalls.map((call) => ({
+      ...call,
+      callScope: "group",
+      displayName: call.groupId?.name || "Unknown Group",
+      direction: "group",
+      sortDate: call.callStartedAt || call.createdAt,
+    }));
 
-    if (!Array.isArray(message.reactions)) {
-      message.reactions = [];
-    }
-
-    const existingIndex = message.reactions.findIndex(
-      (reaction) => String(reaction.userId) === userId
+    // COMBINE BOTH HISTORIES
+    const calls = [
+      ...formattedPrivateCalls,
+      ...formattedGroupCalls,
+    ].sort(
+      (a, b) =>
+        new Date(b.sortDate || b.createdAt) -
+        new Date(a.sortDate || a.createdAt)
     );
 
-    if (existingIndex !== -1) {
-      const existingReaction = message.reactions[existingIndex];
-
-      if (existingReaction.emoji === emoji.trim()) {
-        // Clicking the same emoji removes the reaction
-        message.reactions.splice(existingIndex, 1);
-      } else {
-        // Replace the user's previous reaction
-        existingReaction.emoji = emoji.trim();
-        existingReaction.createdAt = new Date();
-      }
-
-      
-    } else {
-      // Add a new reaction
-      message.reactions.push({
-        userId,
-        emoji: emoji.trim(),
-        createdAt: new Date(),
-      });
-    }
-
-    await message.save();
-
-    const updatedMessage = await Message.findById(messageId)
-      .select("_id senderId receiverId reactions");
-
-    const reactionData = {
-      messageId: String(updatedMessage._id),
-      reactions: updatedMessage.reactions.map((reaction) => ({
-        userId: String(reaction.userId),
-        emoji: reaction.emoji,
-        createdAt: reaction.createdAt,
-      })),
-    };
-
-    // Notify both users and their connected devices
-    io.to(String(message.senderId))
-      .to(String(message.receiverId))
-      .emit("message-reaction-updated", reactionData);
-
+    return res.status(200).json({
+      success: true,
+      totalCalls: calls.length,
+      calls,
+    });
   } catch (error) {
-    console.error("Private reaction error:", error);
+    console.error("Get all calls error:", error);
 
-    socket.emit("reaction-error", {
-      message: "Unable to update reaction",
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Unable to fetch call history",
     });
   }
-});
+};

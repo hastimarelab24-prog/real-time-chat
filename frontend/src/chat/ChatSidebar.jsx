@@ -7,7 +7,7 @@ import {
   LuUsers,
   LuX,
   LuUsersRound,
-  LuRefreshCw,
+  LuRefreshCw,LuPhone
 } from "react-icons/lu";
 
 import { getId } from "../utils/chatUtils";
@@ -166,7 +166,10 @@ const ChatSidebar = ({
       {/* HEADER */}
       <div className="sidebar-header flex items-center justify-between">
         <h2>Chats</h2>
-
+          {/* <button type="button" onClick={()=>navigate("/calls")}
+            className="flex w-full item-center gap-3 px-4 py-3 text-left text-sm text-gray-700 hover:bg-blue-50">
+            <LuPhone size={19}/> Calls
+          </button> */}
         <div className="relative">
           <button
             type="button"

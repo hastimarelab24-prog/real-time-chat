@@ -161,25 +161,27 @@ async function finishMissedCall(callId) {
 
     }
 }
-
 function initializeSocket(server) {
+    const allowedOrigins = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://192.168.1.8:3000",
+        process.env.FRONTEND_URL,
+    ].filter(Boolean);
+
     io = new Server(server, {
         cors: {
-            origin: [
-                "http://localhost:3000",
-                "http://127.0.0.1:3000",
-                "http://192.168.1.10:3000"
-            ],
+            origin: allowedOrigins,
             methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-            credentials: true
-        }
+            credentials: true,
+        },
+        transports: ["websocket", "polling"],
+        pingInterval: 25000,
+        pingTimeout: 60000,
     });
 
-
-
-
     io.on("connection", (socket) => {
-        console.log("Socket connected:", socket.id);
+        console.log("SOCKET CONNECTED:", socket.id);
 
         // Register group chat and group voice-call events once.
         groupSocketHandler({
@@ -190,7 +192,10 @@ function initializeSocket(server) {
         });
 
 
+
         socket.on("join", async (userId, ack) => {
+            let ackSent = false;
+
             try {
                 const id =
                     typeof userId === "object"
@@ -203,6 +208,7 @@ function initializeSocket(server) {
                         : String(userId || "");
 
                 if (!mongoose.Types.ObjectId.isValid(id)) {
+                    ackSent = true;
                     return ack?.({
                         success: false,
                         message: "Invalid user ID",
@@ -213,7 +219,6 @@ function initializeSocket(server) {
 
                 if (previousId && previousId !== id) {
                     const previousSockets = onlineUsers.get(previousId);
-
                     previousSockets?.delete(socket.id);
 
                     if (previousSockets?.size === 0) {
@@ -234,13 +239,19 @@ function initializeSocket(server) {
                 userSockets.add(socket.id);
                 socketUsers.set(socket.id, id);
 
-                // Personal room for private calls
                 await socket.join(id);
 
+                // Send acknowledgement immediately
+                ackSent = true;
+                ack?.({
+                    success: true,
+                    userId: id,
+                    socketId: socket.id,
+                });
+
+                // Update database after acknowledgement
                 await User.findByIdAndUpdate(id, {
-                    $set: {
-                        isOnline: true,
-                    },
+                    $set: { isOnline: true },
                 });
 
                 io.emit("user-status", {
@@ -254,24 +265,20 @@ function initializeSocket(server) {
                 console.log("USER JOINED SOCKET:", {
                     userId: id,
                     socketId: socket.id,
-                    onlineUsers: getOnlineUsers(),
-                });
-
-                return ack?.({
-                    success: true,
-                    userId: id,
-                    socketId: socket.id,
                 });
 
             } catch (error) {
                 console.error("Socket join error:", error);
 
-                return ack?.({
-                    success: false,
-                    message: error.message || "Socket join failed",
-                });
+                if (!ackSent) {
+                    ack?.({
+                        success: false,
+                        message: error.message || "Socket join failed",
+                    });
+                }
             }
         });
+
 
         // Keep your existing private chat, message, typing,
         // delivery, read receipt, and one-to-one call handlers here.
