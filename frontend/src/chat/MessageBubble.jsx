@@ -210,132 +210,45 @@ const MessageBubble = ({
   }, {});
 
   return (
-    <div
-      className={`message-row ${isMine ? "sent-message" : "received-message"
-        }`}
-      id={`message-${item._id}`}
-    >
-      <div
-        className="message-bubble"
-        onClick={(event) => {
-          event.stopPropagation();
+  <div
+  className={`group relative max-w-[85%] rounded-2xl px-4 py-3 shadow-sm md:max-w-[70%] ${
+    isMine
+      ? "rounded-br-sm bg-lavender-600 text-white"
+      : "rounded-bl-sm border border-[#eeeafd] bg-white text-slate-700"
+  }`}
+  id={`message-${item._id}`}
+  onClick={(event) => {
+    event.stopPropagation();
+    if (!canReact) return;
+    setShowActions(true);
+    setShowPicker(false);
+  }}
+  onDoubleClick={(event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setShowActions(false);
+    setShowPicker(false);
+    onDoubleClick?.(item);
+  }}
+>
+  <div className="break-words text-sm leading-6">
+    {renderContent()}
+  </div>
 
-          if (!canReact) return;
+  <div className="mt-2 flex items-center justify-end gap-2">
+    {item.isEdited && (
+      <span className="text-[10px] opacity-60">edited</span>
+    )}
 
-          setShowActions(true);
-          setShowPicker(false);
-        }}
-        onDoubleClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
+    <span className="text-[10px] opacity-60">
+      {formatTime(item.createdAt || item.updatedAt)}
+    </span>
 
-          setShowActions(false);
-          setShowPicker(false);
-
-          onDoubleClick?.(item);
-        }}
-      >
-        {/* Message content */}
-        <div className="message-content">
-          {renderContent()}
-        </div>
-
-        {/* Message footer */}
-        <div className="message-footer">
-          {item.isEdited && (
-            <span className="edited-label">edited</span>
-          )}
-
-          <span className="message-time">
-            {formatTime(item.createdAt || item.updatedAt)}
-          </span>
-
-          {isMine &&
-            !item.isDeleted &&
-            messageType !== "call" && (
-              <MessageStatus status={item.status} />
-            )}
-        </div>
-
-        {/* WhatsApp-style reaction area */}
-        {canReact && (
-          <div
-            className="message-reactions-area"
-            onClick={(event) => event.stopPropagation()}
-          >
-            {/* Quick emoji bar */}
-            {showActions && (
-              <div className="quick-reactions">
-                {QUICK_REACTIONS.map((emoji) => (
-                  <button
-                    key={emoji}
-                    type="button"
-                    className={`quick-reaction ${myReaction?.emoji === emoji ? "active" : ""
-                      }`}
-                    onClick={(event) =>
-                      handleReaction(emoji, event)
-                    }
-                    title={`React ${emoji}`}
-                  >
-                    {emoji}
-                  </button>
-                ))}
-
-                <button
-                  type="button"
-                  className="reaction-add-button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setShowPicker((previous) => !previous);
-                  }}
-                  title="More reactions"
-                >
-                  +
-                </button>
-              </div>
-            )}
-
-            {/* Full emoji picker */}
-            {showPicker && (
-              <div
-                className="emoji-picker-container"
-                onClick={(event) => event.stopPropagation()}
-              >
-                <EmojiPicker
-                  onEmojiClick={(emojiData) =>
-                    handleReaction(emojiData.emoji)
-                  }
-                  height={300}
-                  width={300}
-                  previewConfig={{ showPreview: false }}
-                />
-              </div>
-            )}
-
-            {/* Selected reactions only */}
-            {Object.keys(groupedReactions).length > 0 && (
-              <div className="reaction-counts">
-                {Object.values(groupedReactions).map((reaction) => (
-                  <button
-                    type="button"
-                    key={reaction.emoji}
-                    className={`reaction-count ${reaction.mine ? "my-reaction" : ""
-                      }`}
-                    title={`${reaction.count} reaction(s)`}
-                    onClick={(event) =>
-                      handleReaction(reaction.emoji, event)
-                    }
-                  >
-                    <span>{reaction.emoji}</span>
-                    <span>{reaction.count}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
+    {isMine && !item.isDeleted && messageType !== "call" && (
+      <MessageStatus status={item.status} />
+    )}
+  </div>
+</div>
   );
 };
 

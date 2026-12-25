@@ -31,16 +31,16 @@ const MessageList = ({
 
   if (loading) {
     return (
-      <section className="messages-container">
-        <p className="empty-text">Loading messages...</p>
+      <section className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+        <p className="text-sm text-slate-400">Loading messages...</p>
       </section>
     );
   }
 
   if (!Array.isArray(messages) || messages.length === 0) {
     return (
-      <section className="messages-container">
-        <p className="empty-text">
+      <section className="flex flex-1 items-center justify-center overflow-y-auto p-5">
+        <p className="rounded-xl bg-white px-5 py-3 text-sm text-slate-400 shadow-sm">
           No messages yet. Say hello!
         </p>
       </section>
@@ -50,7 +50,7 @@ const MessageList = ({
   let previousDate = "";
 
   return (
-    <section className="messages-container">
+    <section className="flex flex-1 flex-col overflow-y-auto px-3 py-5 md:px-8sages-container">
       {messages.map((item, index) => {
         if (!item) return null;
 
@@ -99,15 +99,13 @@ const MessageList = ({
               </div>
             )}
 
-            <div
-              className={`message-list-item ${
-                isOwnMessage
-                  ? "my-message-item"
-                  : "other-message-item"
-              }`}
-            >
+          <div
+  className={`mb-4 flex w-full flex-col ${
+    isOwnMessage ? "items-end" : "items-start"
+  }`}
+>
               {isGroup && !isOwnMessage && (
-                <small className="group-sender-name">
+                <small className="mb-1 block text-xs font-semibold text-lavender-700">
                   {senderName}
                 </small>
               )}

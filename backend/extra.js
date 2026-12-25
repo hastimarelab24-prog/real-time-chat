@@ -1,106 +1,120 @@
 
-const mongoose = require("mongoose");
+import React from "react";
+import {
+  LuReply,
+  LuPencil,
+  LuTrash2,
+  LuX,
+  LuShieldAlert,
+} from "react-icons/lu";
+import { getSenderId } from "../utils/chatUtils";
 
-const Message = require("../module/message");
-const GroupMessage = require("../module/groupMessage");
-const Group = require("../module/group");
+const MessageActionMenu = ({
+  message,
+  isOwn,
+  senderId,
+  onReply,
+  onEdit,
+  onDelete,
+  onClose,
+}) => {
+  if (!message) return null;
 
-exports.getAllCalls = async (req, res) => {
-  try {
-    const { userId } = req.params;
+  const isMine =
+    typeof isOwn === "boolean"
+      ? isOwn
+      : getSenderId(message) === String(senderId);
 
-    if (!mongoose.Types.ObjectId.isValid(userId)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid user ID",
-      });
-    }
+  const isDeleted =
+    message.isDeleted || message.deletedForEveryone;
 
-    // PRIVATE CALL HISTORY
-    const privateCalls = await Message.find({
-      messageType: "call",
-      $and: [
-        {
-          $or: [
-            { senderId: userId },
-            { receiverId: userId },
-          ],
-        },
-        {
-          deletedFor: { $ne: userId },
-        },
-      ],
-    })
-      .populate("senderId", "name email")
-      .populate("receiverId", "name email")
-      .lean();
+  const isCall = message.messageType === "call";
 
-    // GET GROUPS WHERE USER IS A MEMBER
-    const userGroups = await Group.find({
-      members: userId,
-    })
-      .select("_id name")
-      .lean();
+  return (
+    <div
+      className="fixed inset-0 z-[999] flex items-center justify-center bg-slate-950/30 p-4 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-[280px] overflow-hidden rounded-2xl border border-violet-100 bg-white shadow-2xl shadow-violet-200/50 animate-in fade-in zoom-in-95 duration-150"
+        onClick={(event) => event.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+          <span className="text-sm font-bold text-slate-800">
+            Message options
+          </span>
 
-    const groupIds = userGroups.map((group) => group._id);
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-500"
+          >
+            <LuX size={17} />
+          </button>
+        </div>
 
-    // GROUP CALL HISTORY
-    const groupCalls = groupIds.length
-      ? await GroupMessage.find({
-          groupId: { $in: groupIds },
-          messageType: "call",
-          deletedForEveryone: { $ne: true },
-        })
-          .populate("senderId", "name email")
-          .populate("groupId", "name")
-          .lean()
-      : [];
+        {/* Reply */}
+        {!isDeleted && (
+          <button
+            type="button"
+            onClick={() => onReply?.(message)}
+            className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-slate-700 transition hover:bg-violet-50 hover:text-violet-700"
+          >
+            <LuReply size={18} />
+            Reply
+          </button>
+        )}
 
-    // FORMAT PRIVATE CALLS
-    const formattedPrivateCalls = privateCalls.map((call) => ({
-      ...call,
-      callScope: "private",
-      displayName:
-        String(call.senderId?._id) === String(userId)
-          ? call.receiverId?.name || "Unknown User"
-          : call.senderId?.name || "Unknown User",
-      direction:
-        String(call.senderId?._id) === String(userId)
-          ? "outgoing"
-          : "incoming",
-      sortDate: call.callStartedAt || call.createdAt,
-    }));
+        {/* Edit */}
+        {isMine && !isDeleted && !isCall && (
+          <button
+            type="button"
+            onClick={() => onEdit?.(message)}
+            className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-slate-700 transition hover:bg-violet-50 hover:text-violet-700"
+          >
+            <LuPencil size={18} />
+            Edit message
+          </button>
+        )}
 
-    // FORMAT GROUP CALLS
-    const formattedGroupCalls = groupCalls.map((call) => ({
-      ...call,
-      callScope: "group",
-      displayName: call.groupId?.name || "Unknown Group",
-      direction: "group",
-      sortDate: call.callStartedAt || call.createdAt,
-    }));
+        {/* Delete for me */}
+        {!isDeleted && (
+          <button
+            type="button"
+            onClick={() => onDelete?.(message, false)}
+            className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-slate-700 transition hover:bg-red-50 hover:text-red-600"
+          >
+            <LuTrash2 size={18} />
+            Delete for me
+          </button>
+        )}
 
-    // COMBINE BOTH HISTORIES
-    const calls = [
-      ...formattedPrivateCalls,
-      ...formattedGroupCalls,
-    ].sort(
-      (a, b) =>
-        new Date(b.sortDate || b.createdAt) -
-        new Date(a.sortDate || a.createdAt)
-    );
+        {/* Delete for everyone */}
+        {isMine && !isDeleted && (
+          <button
+            type="button"
+            onClick={() => onDelete?.(message, true)}
+            className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-red-500 transition hover:bg-red-50"
+          >
+            <LuShieldAlert size={18} />
+            Delete for everyone
+          </button>
+        )}
 
-    return res.status(200).json({
-      success: true,
-      totalCalls: calls.length,
-      calls,
-    });
-  } catch (error) {
-    console.error("Get all calls error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: error.message || "Unable to fetch call history",
-    });
-  }
+        {/* Cancel */}
+        <div className="border-t border-slate-100 p-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-500 transition hover:bg-slate-100"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 };
+
+export default MessageActionMenu;

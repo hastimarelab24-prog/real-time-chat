@@ -1485,57 +1485,54 @@ const Chat = () => {
   // UI
 
   return (
-    <div className="chat-page">
+    <div className="flex h-[calc(100vh-68px)] min-h-[550px] overflow-hidden bg-[#f8f7ff]
+   p-3 md:p-5">
       {isMobileSidebarOpen && (
         <div
-          className="mobile-sidebar-overlay"
-          onClick={() =>
-            setIsMobileSidebarOpen(false)
-          }
+          className="fixed inset-0 z-40 bg-slate-950/40 backdrop-blur-sm md:hidden"
+          onClick={() => setIsMobileSidebarOpen(false)}
         />
       )}
 
-      <div
-        className={`chat-layout ${isMobileSidebarOpen
-          ? "sidebar-open"
-          : ""
-          }`}
-      >
+      <div className="mx-auto flex h-full w-full max-w-full overflow-hidden rounded-3xl
+     border border-[#eeeafd] bg-white shadow-soft">
+
         {/* SIDEBAR */}
+        <div
+          className={`fixed inset-y-0 left-0 z-50 w-[290px] transform bg-white 
+          transition-transform duration-300 md:relative md:inset-auto md:z-0
+           md:w-[320px] md:translate-x-0 ${isMobileSidebarOpen ? "translate-x-0" : "-translate-x-full"
+            }`}
+        >
+          <ChatSidebar
+            contacts={contacts}
+            groups={groups}
+            receiverId={receiverId}
+            selectedGroupId={selectedGroup?._id}
+            onlineUsers={onlineUsers}
+            loading={loadingContacts}
+            groupsLoading={groupsLoading}
+            search={contactSearch}
+            setSearch={setContactSearch}
+            getLastMessage={getContactLastMessage}
+            onContactClick={handleContactClick}
+            onGroupClick={handleGroupClick}
+            onRefreshGroups={fetchGroups}
+          />
+        </div>
 
-        <ChatSidebar
-          contacts={contacts}
-          groups={groups}
-          receiverId={receiverId}
-          selectedGroupId={selectedGroup?._id}
-          onlineUsers={onlineUsers}
-          loading={loadingContacts}
-          groupsLoading={groupsLoading}
-          search={contactSearch}
-          setSearch={setContactSearch}
-          getLastMessage={getContactLastMessage}
-          onContactClick={handleContactClick}
-          onGroupClick={handleGroupClick}
-          onRefreshGroups={fetchGroups}
-        />
-
+        {/* CHAT MAIN */}
         <main
-          className={`chat-main ${theme.mode === "dark"
-            ? "dark-theme"
-            : "light-theme"
+          className={`relative flex min-w-0 flex-1 flex-col overflow-hidden ${theme.mode === "dark" ? "bg-slate-900" : "bg-[#faf9ff]"
             }`}
           style={{
-            backgroundColor: theme.background || "#efeae2",
             backgroundImage: theme.wallpaper
               ? `url("${theme.wallpaper}")`
               : "none",
             backgroundSize: "cover",
             backgroundPosition: "center",
-            backgroundRepeat: "no-repeat",
           }}
         >
-          {/* GROUP CHAT */}
-
           {selectedGroup ? (
             <>
               <ChatHeader
@@ -1545,13 +1542,9 @@ const Chat = () => {
                 receiver={receiver}
                 search={messageSearch}
                 setSearch={setMessageSearch}
-                onOpenSidebar={() =>
-                  setIsMobileSidebarOpen(true)
-                }
+                onOpenSidebar={() => setIsMobileSidebarOpen(true)}
                 theme={theme}
-                onOpenTheme={() =>
-                  setShowTheme(true)
-                }
+                onOpenTheme={() => setShowTheme(true)}
               />
 
               <GroupCall
@@ -1563,32 +1556,26 @@ const Chat = () => {
                 members={groupMembers}
               />
 
-              <button
-                type="button"
-                onClick={handleDeleteGroup}
-                className="delete-group-btn"
-              >
-                Delete Group
-              </button>
+              <div className="flex justify-end px-5 py-2">
+                <button
+                  type="button"
+                  onClick={handleDeleteGroup}
+                  className="rounded-xl border border-red-200 px-3 py-2 text-xs font-semibold text-red-500 transition hover:bg-red-50"
+                >
+                  Delete Group
+                </button>
+              </div>
 
               {error && (
-                <div className="chat-error">
+                <div className="mx-5 flex items-center justify-between rounded-xl bg-red-50 px-4 py-3 text-sm text-red-600">
                   <span>{error}</span>
-
-                  <button
-                    type="button"
-                    onClick={() => setError("")}
-                  >
-                    ×
-                  </button>
+                  <button onClick={() => setError("")}>×</button>
                 </div>
               )}
 
               <MessageList
                 currentUserName={currentUserName}
-                onMessageDoubleClick={
-                  handleMessageDoubleClick
-                }
+                onMessageDoubleClick={handleMessageDoubleClick}
                 onScrollToMessage={scrollToMessage}
                 messages={groupMessages}
                 loading={groupLoading}
@@ -1611,40 +1598,29 @@ const Chat = () => {
               />
             </>
           ) : !receiverId ? (
-            <div className="no-chat-selected">
-              <div className="welcome-icon">
+            <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+              <div className="mb-5 flex h-24 w-24 items-center justify-center rounded-[2rem] bg-lavender-100 text-5xl shadow-soft">
                 💬
               </div>
-
-              <h2>
+              <h2 className="text-2xl font-bold text-slate-800">
                 Welcome to Real-Time Chat
               </h2>
-
-              <p>
-                Select a contact or group to
-                start chatting.
+              <p className="mt-2 max-w-sm text-sm text-slate-500">
+                Select a contact or group to start chatting.
               </p>
             </div>
           ) : (
             <>
-              {/* PRIVATE CHAT HEADER */}
-
               <ChatHeader
                 receiver={receiver}
                 isOnline={isOnline}
                 typingUser={typingUser}
                 search={messageSearch}
                 setSearch={setMessageSearch}
-                onOpenSidebar={() =>
-                  setIsMobileSidebarOpen(true)
-                }
+                onOpenSidebar={() => setIsMobileSidebarOpen(true)}
                 theme={theme}
-                onOpenTheme={() =>
-                  setShowTheme(true)
-                }
+                onOpenTheme={() => setShowTheme(true)}
               />
-
-              {/* PRIVATE CALL */}
 
               <PrivateCall
                 socket={socket}
@@ -1653,25 +1629,15 @@ const Chat = () => {
                   name: currentUserName,
                 }}
                 receiverId={receiverId}
-                receiverName={
-                  receiver?.name || "contact"
-                }
+                receiverName={receiver?.name || "contact"}
               />
 
               {error && (
-                <div className="chat-error">
+                <div className="mx-5 flex items-center justify-between rounded-xl bg-red-50 px-4 py-3 text-sm text-red-600">
                   <span>{error}</span>
-
-                  <button
-                    type="button"
-                    onClick={() => setError("")}
-                  >
-                    ×
-                  </button>
+                  <button onClick={() => setError("")}>×</button>
                 </div>
               )}
-
-              {/* PRIVATE MESSAGE LIST */}
 
               <MessageList
                 messages={filteredMessages}
@@ -1679,171 +1645,137 @@ const Chat = () => {
                 senderId={senderId}
                 receiver={receiver}
                 currentUserName={currentUserName}
-                onMessageDoubleClick={
-                  handleMessageDoubleClick
-                }
+                onMessageDoubleClick={handleMessageDoubleClick}
                 onScrollToMessage={scrollToMessage}
                 onReact={handleReactToMessage}
                 isGroup={false}
               />
 
-              {/* IMAGE PREVIEWS */}
+              {/* Keep your existing image preview, file preview,
+                reply preview and edit preview JSX here.
+                Replace their className values with Tailwind classes. */}
 
               {imagePreviews.length > 0 && (
-                <div className="selected-attachments">
-                  <strong>
+                <div className="mx-5 mb-3 rounded-2xl border border-lavender-100 bg-white p-4 shadow-soft">
+                  <strong className="text-sm text-slate-700">
                     Selected images
                   </strong>
 
-                  <div className="selected-image-list">
-                    {imagePreviews.map(
-                      (preview, index) => (
-                        <div
-                          className="selected-image-item"
-                          key={preview}
+                  <div className="mt-3 flex flex-wrap gap-3">
+                    {imagePreviews.map((preview, index) => (
+                      <div
+                        className="relative h-20 w-20 overflow-hidden rounded-xl"
+                        key={preview}
+                      >
+                        <img
+                          src={preview}
+                          alt="Preview"
+                          className="h-full w-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-slate-900/70 text-white"
+                          onClick={() => {
+                            URL.revokeObjectURL(imagePreviews[index]);
+                            setImagePreviews((previous) =>
+                              previous.filter((_, i) => i !== index)
+                            );
+                            setSelectedImages((previous) =>
+                              previous.filter((_, i) => i !== index)
+                            );
+                          }}
                         >
-                          <img
-                            src={preview}
-                            alt="Preview"
-                          />
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              URL.revokeObjectURL(
-                                imagePreviews[index]
-                              );
-
-                              setImagePreviews(
-                                (previous) =>
-                                  previous.filter(
-                                    (_, i) =>
-                                      i !== index
-                                  )
-                              );
-
-                              setSelectedImages(
-                                (previous) =>
-                                  previous.filter(
-                                    (_, i) =>
-                                      i !== index
-                                  )
-                              );
-                            }}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      )
-                    )}
+                          ×
+                        </button>
+                      </div>
+                    ))}
                   </div>
 
                   <button
                     type="button"
                     onClick={handleUploadImages}
                     disabled={uploadingImage}
+                    className="mt-3 rounded-xl bg-lavender-600 px-4 py-2 text-sm font-semibold text-white hover:bg-lavender-700 disabled:opacity-50"
                   >
-                    {uploadingImage
-                      ? "Uploading..."
-                      : "Send images"}
+                    {uploadingImage ? "Uploading..." : "Send images"}
                   </button>
                 </div>
               )}
 
-              {/* FILE PREVIEWS */}
-
               {selectedFiles.length > 0 && (
-                <div className="selected-attachments">
-                  <strong>
-                    Selected files (
-                    {selectedFiles.length}/5)
+                <div className="mx-5 mb-3 rounded-2xl border border-lavender-100 bg-white p-4 shadow-soft">
+                  <strong className="text-sm text-slate-700">
+                    Selected files ({selectedFiles.length}/5)
                   </strong>
 
-                  {selectedFiles.map(
-                    (file, index) => (
-                      <div
-                        className="selected-file-item"
-                        key={`${file.name}-${index}`}
+                  {selectedFiles.map((file, index) => (
+                    <div
+                      key={`${file.name}-${index}`}
+                      className="mt-2 flex items-center justify-between rounded-xl bg-lavender-50 px-3 py-2 text-sm"
+                    >
+                      <span className="truncate text-slate-700">
+                        📄 {file.name}
+                      </span>
+                      <button
+                        type="button"
+                        className="ml-3 text-red-500"
+                        onClick={() =>
+                          setSelectedFiles((previous) =>
+                            previous.filter((_, i) => i !== index)
+                          )
+                        }
                       >
-                        <span>
-                          📄 {file.name}
-                        </span>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedFiles(
-                              (previous) =>
-                                previous.filter(
-                                  (_, i) =>
-                                    i !== index
-                                )
-                            )
-                          }
-                        >
-                          ×
-                        </button>
-                      </div>
-                    )
-                  )}
+                        ×
+                      </button>
+                    </div>
+                  ))}
 
                   <button
                     type="button"
                     onClick={handleUploadFiles}
                     disabled={uploadingFiles}
+                    className="mt-3 rounded-xl bg-lavender-600 px-4 py-2 text-sm font-semibold text-white hover:bg-lavender-700 disabled:opacity-50"
                   >
-                    {uploadingFiles
-                      ? "Uploading..."
-                      : "Send files"}
+                    {uploadingFiles ? "Uploading..." : "Send files"}
                   </button>
                 </div>
               )}
 
-              {/* REPLY PREVIEW */}
-
               {replyingTo && (
-                <div className="replying-bar">
-                  <div>
-                    <strong>
+                <div className="mx-5 mb-2 flex items-center justify-between rounded-xl border-l-4 border-lavender-500 bg-white px-4 py-3 shadow-sm">
+                  <div className="min-w-0">
+                    <strong className="text-xs text-lavender-700">
                       Replying to message
                     </strong>
-
-                    <p>
+                    <p className="truncate text-sm text-slate-600">
                       {getMessageText(replyingTo) ||
                         getAttachment(replyingTo)?.name ||
                         "Attachment"}
                     </p>
                   </div>
-
                   <button
                     type="button"
-                    onClick={() =>
-                      setReplyingTo(null)
-                    }
+                    className="ml-3 text-xl text-slate-400 hover:text-red-500"
+                    onClick={() => setReplyingTo(null)}
                   >
                     ×
                   </button>
                 </div>
               )}
 
-              {/* EDIT PREVIEW */}
-
               {editingMessage && (
-                <div className="replying-bar editing-bar">
-                  <div>
-                    <strong>
+                <div className="mx-5 mb-2 flex items-center justify-between rounded-xl border-l-4 border-amber-400 bg-white px-4 py-3 shadow-sm">
+                  <div className="min-w-0">
+                    <strong className="text-xs text-amber-600">
                       Edit message
                     </strong>
-
-                    <p>
-                      {getMessageText(
-                        editingMessage
-                      )}
+                    <p className="truncate text-sm text-slate-600">
+                      {getMessageText(editingMessage)}
                     </p>
                   </div>
-
                   <button
                     type="button"
+                    className="ml-3 text-xl text-slate-400"
                     onClick={() => {
                       setEditingMessage(null);
                       setMessage("");
@@ -1853,8 +1785,6 @@ const Chat = () => {
                   </button>
                 </div>
               )}
-
-              {/* PRIVATE MESSAGE INPUT */}
 
               <MessageInput
                 message={message}
@@ -1872,23 +1802,16 @@ const Chat = () => {
             </>
           )}
 
-          {/* MESSAGE ACTION MENU */}
-
           {showMessageMenu && selectedMessage && (
             <MessageActionMenu
               message={selectedMessage}
-              isOwn={
-                getSenderId(selectedMessage) ===
-                String(senderId)
-              }
+              isOwn={getSenderId(selectedMessage) === String(senderId)}
               onClose={closeMessageMenu}
               onReply={handleReply}
               onEdit={handleEdit}
               onDelete={handleDelete}
             />
           )}
-
-          {/* CHAT THEME */}
 
           {showTheme && (
             <ChatTheme

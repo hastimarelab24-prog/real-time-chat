@@ -46,31 +46,31 @@ const MessageInput = ({
     }, 0);
   };
 
-  const handleSubmit = async(e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const text = messageText.trim();
     if (!text || sending) return;
-    try{
+    try {
       await onSend?.(e);
-  setMessage?.("");
-    setShowPicker(false);
-    }catch(err){
-      console.error("message send failed",err);
-      
+      setMessage?.("");
+      setShowPicker(false);
+    } catch (err) {
+      console.error("message send failed", err);
+
     }
-    
-  
+
+
   };
 
   return (
-    <div className="relative">
+    <div className="relative border-t border-[#eeeafd]  bg-white px-3  md:px-5 ">
       {showPicker && (
         <div className="absolute bottom-14 left-0 z-10">
           <EmojiPicker onEmojiClick={handleEmojiClick} />
         </div>
       )}
 
-      <form className="message-input-area" onSubmit={handleSubmit}>
+      <form className="flex items-center gap-2 rounded-2xl bg-[#f6f4fc] " onSubmit={handleSubmit}>
         <input
           ref={imageInputRef}
           type="file"
@@ -90,6 +90,7 @@ const MessageInput = ({
         <button
           type="button"
           onClick={() => setShowPicker((prev) => !prev)}
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-xl text-xl text-slate-500 hover:bg-white  "
         >
           😊
         </button>
@@ -97,15 +98,19 @@ const MessageInput = ({
         <button
           type="button"
           onClick={() => imageInputRef?.current?.click()}
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-xl text-lg text-slate-500 hover:bg-white"
+
         >
-          Image
+          🖼️
         </button>
 
         <button
           type="button"
           onClick={() => fileInputRef?.current?.click()}
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-xl text-lg text-slate-500 hover:bg-white"
+
         >
-          Attach
+          📎
         </button>
 
         <input
@@ -117,9 +122,11 @@ const MessageInput = ({
           }
           value={messageText}
           onChange={(e) => setMessage?.(e.target.value)}
+          className="min-w-5 flex-1 bg-transparent px-2 text-sm text-slate-700 outline-none placeholder:text-slate-400"
         />
 
-        <button type="submit" disabled={isEmpty || sending}>
+        <button type="submit" disabled={isEmpty || sending}
+        className="flex h-8 shrink-0 items-center justify-center rounded-xl bg-lavender-600 px-5 text-sm font-semibold text-white shadow-lavender-100 transition hover:bg-lavender-700 ">
           {sending ? "Sending..." : editingMessage ? "Update" : "Send"}
         </button>
       </form>
