@@ -527,6 +527,9 @@ const VideoCall = ({
 
   // Invite additional users.
   const handleAddParticipants = async (selectedUserIds) => {
+    if(!socket){
+        throw new Error("socket instance not found")
+    }
     if (!socket?.connected) {
       throw new Error("Socket disconnected. Please reconnect.");
     }
@@ -557,10 +560,17 @@ const VideoCall = ({
     }
 
     setAddingParticipants(true);
-
+    const request = {
+        callId:String(callIdRef.current),
+        participantIds:validIds,
+    }
+    console.log("invitation request",request);
+    console.log("socket id",socket.id);
+    console.log("socket connected",socket.connected);
+    
     try {
       const response = await new Promise((resolve, reject) => {
-        socket.timeout(10000).emit(
+        socket.timeout(20000).emit(
           "invite-call-participants",
           {
             callId: callIdRef.current,
