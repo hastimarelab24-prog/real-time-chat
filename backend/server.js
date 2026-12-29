@@ -5,6 +5,7 @@ const dotenv = require("dotenv");
 const http = require("http");
 const path = require("path");
 
+
 dotenv.config();
 
 const config = require("./config/config");
@@ -31,7 +32,6 @@ const allowedOrigins = [
   process.env.FRONTEND_URL,
 ].filter(Boolean);
 
-// Express CORS
 app.use(
   cors({
     origin: allowedOrigins,

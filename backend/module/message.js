@@ -43,6 +43,14 @@ const messageSchema = new mongoose.Schema({
         type: { type: String, default: "" },
         size: { type: Number, default: 0 }
     },
+   callRoomId:{
+        type:String,default:null
+    },
+    callParticipants:[
+        {
+            type:mongoose.Schema.Types.ObjectId,ref:"user"
+        },
+    ],
     callId: {
         type: String, default: undefined
     },

@@ -5,7 +5,7 @@ const MessageStatus = ({ status }) => {
 
   if (currentStatus === "read" || currentStatus === "seen") {
     return (
-      <span className="message-status read" title="Seen">
+      <span className="ml-1 inline-flex items-center text-[13px] font-bold tracking-[-4px] text-blue-500" title="Seen">
         ✓✓
       </span>
     );
@@ -13,17 +13,22 @@ const MessageStatus = ({ status }) => {
 
   if (currentStatus === "delivered") {
     return (
-      <span className="message-status delivered" title="Delivered">
+      <span className="ml-1 inline-flex items-center text-[13px] font-bold tracking-[-4px] text-slate-400" title="Delivered">
         ✓✓
       </span>
     );
   }
 
   return (
-    <span className="message-status sent" title="Sent">
+    <span className="ml-1 inline-flex items-center text-[13px] font-semibold text-slate-400" title="Sent">
       ✓
     </span>
   );
 };
 
 export default MessageStatus;
+
+
+
+
+

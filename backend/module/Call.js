@@ -1,0 +1,42 @@
+ const mongoose = require("mongoose")
+
+ const callSchema= new mongoose.Schema({
+    roomId:{
+        type:String,required:true,unique:true,index:true,
+    },
+    initiator:{
+        type:mongoose.Schema.Types.ObjectId,ref:"user",required:true,
+    },
+    participants:[
+        {
+            user:{
+                type:mongoose.Schema.Types.ObjectId,ref:"user",required:true,
+            },
+            status:{
+                type:String,enum:["invited","ringing","connected","rejected","left"],
+                default:"ringing"
+            },
+            invitedAt:{
+                type:Date,default:Date.now,
+            },
+            joinedAt:{
+                type:Date,default:null,
+            },
+            leftAt:{
+                type:Date,default:null,
+            },
+        }
+    ],
+    callType:{
+        type:String,enum:["audio","video"],default:"audio",
+    },
+    status:{
+        type:String,enum:["active","ended"],default:"active",
+    },
+    endedAt:{
+        type:Date,default:null,
+    },
+ },
+{timestamps:true}
+);
+module.exports=mongoose.model("call",callSchema)

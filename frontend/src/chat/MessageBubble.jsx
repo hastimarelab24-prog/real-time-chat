@@ -211,10 +211,10 @@ const MessageBubble = ({
 
   return (
   <div
-  className={`group relative max-w-[85%] rounded-2xl px-4 py-3 shadow-sm md:max-w-[70%] ${
+  className={`group relative w-fit min-w-[100px] max-w-[100%] rounded-2xl   text-base leading -7 shadow-md sm:max-w-[75%] md:max-w-[75%] md:px-6 md:py-5 ${
     isMine
       ? "rounded-br-sm bg-lavender-600 text-white"
-      : "rounded-bl-sm border border-[#eeeafd] bg-white text-slate-700"
+      : "rounded-bl-sm border border-[#eeeafd] bg-white text-black"
   }`}
   id={`message-${item._id}`}
   onClick={(event) => {

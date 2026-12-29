@@ -1630,6 +1630,7 @@ const Chat = () => {
                 }}
                 receiverId={receiverId}
                 receiverName={receiver?.name || "contact"}
+                contacts={contacts}
               />
 
               {error && (

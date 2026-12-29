@@ -166,20 +166,22 @@ function initializeSocket(server) {
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://192.168.1.8:3000",
+        "http://192.168.1.10:3000",
         process.env.FRONTEND_URL,
     ].filter(Boolean);
 
+
     io = new Server(server, {
+        path: "/socket.io",
         cors: {
             origin: allowedOrigins,
-            methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+            methods: ["GET", "POST"],
             credentials: true,
         },
         transports: ["websocket", "polling"],
         pingInterval: 25000,
         pingTimeout: 60000,
     });
-
     io.on("connection", (socket) => {
         console.log("SOCKET CONNECTED:", socket.id);
 
@@ -659,7 +661,11 @@ function initializeSocket(server) {
                     status: "ringing",
                     startedAt: new Date(),
                     acceptedAt: null,
-                    timer: null
+                    timer: null,
+                    // multiparty (suport
+                    participants: new Set([String(from), String(to)]),
+                    invitedParticipants: new Set(),
+                    rejectedParticipants: new Set(),
                 };
 
                 activeCalls.set(callId, call);
@@ -740,14 +746,10 @@ function initializeSocket(server) {
                 console.error("Accept call error:", error);
             }
         });
-
-
-
         socket.on("reject-call", async ({ to, callId } = {}) => {
             try {
                 const userId = String(socket.userId || "");
                 const call = activeCalls.get(String(callId));
-
                 if (
                     !call ||
                     String(call.to) !== userId ||
@@ -757,88 +759,276 @@ function initializeSocket(server) {
                     console.log("Invalid reject-call:", userId, callId);
                     return;
                 }
-
                 clearCallTimer(call);
-
                 call.status = "rejected";
-
                 await updateCallHistory(call, {
                     callStatus: "rejected",
                     callEndedAt: new Date(),
                     callDuration: 0,
                 });
-
                 io.to(call.from).emit("call-rejected", {
                     from: call.to,
                     callId,
                 });
-
                 io.to(call.to).emit("call-rejected-confirmed", {
                     from: call.from,
                     callId,
                 });
-
                 activeCalls.delete(String(callId));
-
                 console.log("CALL REJECTED:", callId);
-
             } catch (error) {
                 console.error("Reject call error:", error);
             }
         });
 
+        socket.on("invite-call-participants", async (data = {}, ack) => {
+            try {
+                const userId = String(socket.userId || "");
 
-        // socket.on("accept-call", async (data = {}) => {
-        //     try {
-        //         const { to, callId } = data;
-        //         const call = activeCalls.get(callId);
-        //         if (!socket.userId || !call || String(call.to) !== String(socket.userId) || String(call.from) !== String(to)) return;
-        //         // if (call.timer) {
-        //         //     clearTimeout(call.timer); call.timer = null;
-        //         // }
-        //         clearCallTimer(call);
-        //         call.acceptedAt = new Date();
-        //         await updateCallHistory(call, {
-        //             callStatus: "accepted", callAnsweredAt: call.acceptedAt
-        //         })
+                const callId = String(data.callId || "");
 
-        //         io.to(call.from).emit("call-accepted", {
-        //             from: socket.userId,
-        //             callId
-        //         });
-        //         console.log("call accepeted",callId);
+                const participantIds = Array.isArray(data.participantIds)
+                    ? [...new Set(data.participantIds.map(String))]
+                    : [];
 
-        //     } catch (err) {
-        //         console.error("accept call err", err);
-        //     }
-        // });
+                console.log("INVITATION REQUEST:", {
+                    userId,
+                    callId,
+                    participantIds,
+                });
 
-        // socket.on("reject-call", async (data = {}) => {
-        //     try {
+                const call = activeCalls.get(callId);
+
+                if (!call) {
+                    return ack?.({
+                        success: false,
+                        message: "Active call not found.",
+                    });
+                }
+
+                if (!call.acceptedAt) {
+                    return ack?.({
+                        success: false,
+                        message: "Please connect the call before inviting users.",
+                    });
+                }
+
+                if (!call.participants?.has(userId)) {
+                    return ack?.({
+                        success: false,
+                        message: "You are not a participant in this call.",
+                    });
+                }
+
+                if (!participantIds.length) {
+                    return ack?.({
+                        success: false,
+                        message: "Please select users.",
+                    });
+                }
+
+                const invited = [];
+                const unavailable = [];
+
+                const inviter = await User.findById(userId)
+                    .select("name username")
+                    .lean();
+
+                for (const participantId of participantIds) {
+
+                    if (
+                        !isValidId(participantId) ||
+                        call.participants.has(participantId) ||
+                        call.invitedParticipants.has(participantId) ||
+                        participantId === userId
+                    ) {
+                        unavailable.push(participantId);
+                        continue;
+                    }
+
+                    // Confirm registered user
+                    const userExists = await User.exists({
+                        _id: participantId,
+                    });
+
+                    if (!userExists) {
+                        unavailable.push(participantId);
+                        continue;
+                    }
+
+                    // Check online status
+                    const userSockets = onlineUsers.get(participantId);
+
+                    if (!userSockets || userSockets.size === 0) {
+                        unavailable.push(participantId);
+                        continue;
+                    }
+
+                    call.invitedParticipants.add(participantId);
+
+                    io.to(participantId).emit("incoming-call-invite", {
+                        callId,
+                        from: userId,
+                        callerName: inviter?.name || inviter?.username || "User",
+                        callType: call.callType,
+                    });
+
+                    invited.push(participantId);
+                }
+
+                console.log("INVITATION RESULT:", {
+                    callId,
+                    invited,
+                    unavailable,
+                });
+
+                ack?.({
+                    success: true,
+                    invited,
+                    unavailable,
+                    message: invited.length
+                        ? "Invitations sent successfully."
+                        : "No eligible online users could be invited.",
+                });
+
+            } catch (error) {
+                console.error("INVITE CALL PARTICIPANTS ERROR:", error);
+
+                ack?.({
+                    success: false,
+                    message: error.message || "Unable to invite participants.",
+                });
+            }
+        });
 
 
-        //         const { to, callId } = data;
-        //         const call = activeCalls.get(callId);
-        //         if (!socket.userId || !call || String(to) !== String(socket.userId) || String(from) !== String(to) || call.acceptedAt) return;
-        //         // if (call.timer) clearTimeout(call.timer);
-        //         clearCallTimer(call)
-        //         await updateCallHistory(call, {
-        //             callStatus: "rejected", callEndedAt: new Date(),callDuration:0
-        //         })
-        //         io.to(call.from).emit("call-rejected", {
-        //             from: String(socket.userId),
-        //             callId
-        //         });
-        //         io.to(call.to).emit("call-rejected-confirmed",{
-        //             from:STring(call.from),callId
-        //         })
-        //         activeCalls.delete(callId);
-        //     } catch (err) {
-        //         console.error("reject call error", err);
+        socket.on("accept-group-call-invite", async (data = {}, ack) => {
+            try {
+                const userId = String(socket.userId || "");
+                const callId = String(data.callId || "");
 
-        //     }
-        // });
+                const call = activeCalls.get(callId);
 
+                if (
+                    !call ||
+                    !call.invitedParticipants?.has(userId) ||
+                    call.participants.has(userId)
+                ) {
+                    return ack?.({
+                        success: false,
+                        message: "Invitation is no longer valid.",
+                    });
+                }
+
+                const user = await User.findById(userId)
+                    .select("name username")
+                    .lean();
+
+                if (!user) {
+                    return ack?.({
+                        success: false,
+                        message: "User not found.",
+                    });
+                }
+
+                call.invitedParticipants.delete(userId);
+                call.participants.add(userId);
+
+                const participant = {
+                    userId,
+                    name: user.name || user.username || "Participant",
+                };
+
+                for (const existingUserId of call.participants) {
+                    if (existingUserId === userId) continue;
+
+                    io.to(existingUserId).emit(
+                        "group-call-participant-joined",
+                        {
+                            callId,
+                            participant,
+                        }
+                    );
+                }
+
+                ack?.({
+                    success: true,
+                    callId,
+                    participants: [...call.participants],
+                });
+
+            } catch (error) {
+                console.error("Accept invitation error:", error);
+
+                ack?.({
+                    success: false,
+                    message: error.message,
+                });
+            }
+        });
+
+
+        socket.on("reject-group-call-invite", (data = {}, ack) => {
+            const userId = String(socket.userId || "");
+            const callId = String(data.callId || "");
+
+            const call = activeCalls.get(callId);
+
+            if (!call || !call.invitedParticipants?.has(userId)) {
+                return ack?.({
+                    success: false,
+                    message: "Invitation not found.",
+                });
+            }
+
+            call.invitedParticipants.delete(userId);
+            call.rejectedParticipants.add(userId);
+
+            for (const existingUserId of call.participants) {
+                io.to(existingUserId).emit(
+                    "group-call-participant-rejected",
+                    {
+                        callId,
+                        userId,
+                    }
+                );
+            }
+
+            ack?.({ success: true });
+        });
+
+        socket.on("group-call-webrtc-offer", (data = {}) => {
+            const from = String(socket.userId || "");
+            const to = String(data.to || "");
+            const callId = String(data.callId || "");
+            const call = activeCalls.get(callId);
+            if (!call || !call.participants.has(from) || !call.participants.has(to) || !data.offer) return;
+            io.to(to).emit("group-call-webrtc-offer", {
+                from, to, callId, offer: data.offer
+            })
+        })
+        // multipatry 
+        socket.on("group-call-webrtc-answer", (data = {}) => {
+            const from = String(socket.userId || "");
+            const to = String(data.to || "");
+            const callId = String(data.callId || "")
+            const call = activeCalls.get(callId);
+            if (!call || !call.participants.has(from) || !call.participants.has(to) || !data.answer) return;
+            io.to(to).emit("group-call-webrtc-answer", {
+                from, to, callId, answer: data.answer
+            })
+        })
+
+        socket.on("group-call-webrtc-ice", (data = {}) => {
+            const from = String(socket.userId || "");
+            const to = String(data.to || "");
+            const callId = String(data.callId || "");
+            const call = activeCalls.get(callId);
+            if (!call || !call.participants.has(from) || !call.participants.has(to) || !data.candidate) return;
+            io.to(to).emit("group-call-webrtc-ice", {
+                from, to, callId, candidate: data.candidate
+            })
+        })
         socket.on("webrtc-offer", (data = {}) => {
 
             const { to, offer, callId } = data;
@@ -922,8 +1112,6 @@ function initializeSocket(server) {
 
 
         // DISCONNECT / OFFLINE
-
-
         socket.on("disconnect", async () => {
             try {
                 const userId = socketUsers.get(socket.id);

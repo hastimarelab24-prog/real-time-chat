@@ -10,6 +10,7 @@ import Chat from "./chat/chat";
 import { ChatThemeProvider } from "./context/ChatThemeContext";
 import GroupPage from "./pages/group/GroupPage";
 import Call from "./pages/call"
+import AddCall from "./components/PrivateVoiceCall/AddCall";
 
 function App() {
 
@@ -25,6 +26,7 @@ function App() {
                     {/* <Route path="/calls" element={<Call />} /> */}
                     <Route path="/chat/:chatId" element={<Chat />} />
                     <Route path="/groups" element={<GroupPage />} />
+                    <Route path="/calladd" element={<AddCall/>}/>
                     {/* <Route path="/groups" element={<GroupPage />} /> */}
                 </Routes>
             </>

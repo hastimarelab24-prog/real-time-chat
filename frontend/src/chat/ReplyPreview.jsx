@@ -34,12 +34,20 @@ const ReplyPreview = ({
 
   return (
     <div
-      className="reply-preview"
+      className="mb-1 w-full max-w-full cursor-pointer overflow-hidden rounded-xl border-l-4 border-violet-500 bg-violet-50 px-3 py-2 transition-all duration-200 hover:bg-violet-100"
       onClick={onClick}
       title="Go to original message"
+      onKeyDown={(e)=>{
+        if(e.key === "enter" || e.key === ""){
+          e.preventDefault();
+          onClick?.();
+        }
+      }}
     >
-      <strong>{replySender}</strong>
-      <p>{replyText}</p>
+      <div className="mb-1 flex items-center gap-2">
+      <strong className="text-xs font-semibold">{replySender}</strong>
+      </div>
+      <p className="line-clamp-2 break-words text-xs leading-5 text-slate-600">{replyText}</p>
     </div>
   );
 };

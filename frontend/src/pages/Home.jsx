@@ -19,8 +19,7 @@ function Home() {
                 setError("");
 
                 const response = await API.get("/users");
-
-                console.log("API RESPONSE:", response.data);
+                 console.log("API RESPONSE:", response.data);
 
                 // Support both array and object responses
                 const allUsers = Array.isArray(response.data)

@@ -1,120 +1,140 @@
+socket.on("accept-group-call-invite", (data = {}, ack) => {
+    const userId = String(socket.userId || "");
+    const callId = String(data.callId || "");
+    const call = activeCalls.get(callId);
 
-import React from "react";
-import {
-  LuReply,
-  LuPencil,
-  LuTrash2,
-  LuX,
-  LuShieldAlert,
-} from "react-icons/lu";
-import { getSenderId } from "../utils/chatUtils";
+    if (
+        !call ||
+        !call.invitedParticipants?.has(userId) ||
+        call.participants.has(userId)
+    ) {
+        return ack?.({
+            success: false,
+            message: "Invitation is no longer valid."
+        });
+    }
 
-const MessageActionMenu = ({
-  message,
-  isOwn,
-  senderId,
-  onReply,
-  onEdit,
-  onDelete,
-  onClose,
-}) => {
-  if (!message) return null;
+    call.invitedParticipants.delete(userId);
+    call.participants.add(userId);
 
-  const isMine =
-    typeof isOwn === "boolean"
-      ? isOwn
-      : getSenderId(message) === String(senderId);
+    const participant = {
+        userId,
+        name: data.name || "Participant"
+    };
 
-  const isDeleted =
-    message.isDeleted || message.deletedForEveryone;
+    for (const existingUserId of call.participants) {
+        if (existingUserId === userId) continue;
 
-  const isCall = message.messageType === "call";
+        io.to(existingUserId).emit("group-call-participant-joined", {
+            callId,
+            participant
+        });
+    }
 
-  return (
-    <div
-      className="fixed inset-0 z-[999] flex items-center justify-center bg-slate-950/30 p-4 backdrop-blur-[2px]"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-[280px] overflow-hidden rounded-2xl border border-violet-100 bg-white shadow-2xl shadow-violet-200/50 animate-in fade-in zoom-in-95 duration-150"
-        onClick={(event) => event.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-          <span className="text-sm font-bold text-slate-800">
-            Message options
-          </span>
+    ack?.({
+        success: true,
+        callId,
+        participants: [...call.participants]
+    });
+});
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-500"
-          >
-            <LuX size={17} />
-          </button>
-        </div>
 
-        {/* Reply */}
-        {!isDeleted && (
-          <button
-            type="button"
-            onClick={() => onReply?.(message)}
-            className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-slate-700 transition hover:bg-violet-50 hover:text-violet-700"
-          >
-            <LuReply size={18} />
-            Reply
-          </button>
-        )}
+socket.on("reject-group-call-invite", (data = {}, ack) => {
+    const userId = String(socket.userId || "");
+    const callId = String(data.callId || "");
+    const call = activeCalls.get(callId);
 
-        {/* Edit */}
-        {isMine && !isDeleted && !isCall && (
-          <button
-            type="button"
-            onClick={() => onEdit?.(message)}
-            className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-slate-700 transition hover:bg-violet-50 hover:text-violet-700"
-          >
-            <LuPencil size={18} />
-            Edit message
-          </button>
-        )}
+    if (!call || !call.invitedParticipants?.has(userId)) {
+        return ack?.({
+            success: false,
+            message: "Invitation not found."
+        });
+    }
 
-        {/* Delete for me */}
-        {!isDeleted && (
-          <button
-            type="button"
-            onClick={() => onDelete?.(message, false)}
-            className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-slate-700 transition hover:bg-red-50 hover:text-red-600"
-          >
-            <LuTrash2 size={18} />
-            Delete for me
-          </button>
-        )}
+    call.invitedParticipants.delete(userId);
+    call.rejectedParticipants.add(userId);
 
-        {/* Delete for everyone */}
-        {isMine && !isDeleted && (
-          <button
-            type="button"
-            onClick={() => onDelete?.(message, true)}
-            className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-red-500 transition hover:bg-red-50"
-          >
-            <LuShieldAlert size={18} />
-            Delete for everyone
-          </button>
-        )}
+    for (const existingUserId of call.participants) {
+        io.to(existingUserId).emit("group-call-participant-rejected", {
+            callId,
+            userId
+        });
+    }
 
-        {/* Cancel */}
-        <div className="border-t border-slate-100 p-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-full rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-500 transition hover:bg-slate-100"
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
+    ack?.({ success: true });
+});
 
-export default MessageActionMenu;
+
+
+
+
+
+
+
+// MULTIPARTY WEBRTC OFFER
+socket.on("group-call-webrtc-offer", (data = {}) => {
+    const from = String(socket.userId || "");
+    const to = String(data.to || "");
+    const callId = String(data.callId || "");
+    const call = activeCalls.get(callId);
+
+    if (
+        !call ||
+        !call.participants.has(from) ||
+        !call.participants.has(to) ||
+        !data.offer
+    ) return;
+
+    io.to(to).emit("group-call-webrtc-offer", {
+        from,
+        to,
+        callId,
+        offer: data.offer
+    });
+});
+
+
+// MULTIPARTY WEBRTC ANSWER
+socket.on("group-call-webrtc-answer", (data = {}) => {
+    const from = String(socket.userId || "");
+    const to = String(data.to || "");
+    const callId = String(data.callId || "");
+    const call = activeCalls.get(callId);
+
+    if (
+        !call ||
+        !call.participants.has(from) ||
+        !call.participants.has(to) ||
+        !data.answer
+    ) return;
+
+    io.to(to).emit("group-call-webrtc-answer", {
+        from,
+        to,
+        callId,
+        answer: data.answer
+    });
+});
+
+
+// MULTIPARTY ICE CANDIDATE
+socket.on("group-call-webrtc-ice", (data = {}) => {
+    const from = String(socket.userId || "");
+    const to = String(data.to || "");
+    const callId = String(data.callId || "");
+    const call = activeCalls.get(callId);
+
+    if (
+        !call ||
+        !call.participants.has(from) ||
+        !call.participants.has(to) ||
+        !data.candidate
+    ) return;
+
+    io.to(to).emit("group-call-webrtc-ice", {
+        from,
+        to,
+        callId,
+        candidate: data.candidate
+    });
+});
