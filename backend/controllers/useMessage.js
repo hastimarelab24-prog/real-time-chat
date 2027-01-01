@@ -10,6 +10,7 @@ const populateMessageQuery = (query) => {
         .populate({
             path: "replyTo",
             select: "text messageType attachment senderId createdAt",
+
             populate: {
                 path: "senderId",
                 select: "name email"
@@ -21,9 +22,6 @@ const populateMessageQuery = (query) => {
 const getRoomId = (user1, user2) => {
     return [String(user1), String(user2)].sort().join("-");
 };
-
-// sende message to all connected devices
-
 // Send message to all connected devices of both users
 const emitMessageToUsers = (io, senderId, receiverId, message) => {
     if (!io) {
@@ -410,7 +408,7 @@ const deleteMessage = async (req, res) => {
         const isSender = messageSenderId === currentUserId;
         const isReceiver = messageReceiverId === currentUserId;
 
-        console.log("========== DELETE MESSAGE ==========");
+
         console.log("Message ID:", id);
         console.log("Current user:", currentUserId);
         console.log("Sender:", messageSenderId);
@@ -418,7 +416,7 @@ const deleteMessage = async (req, res) => {
         console.log("Is sender:", isSender);
         console.log("Is receiver:", isReceiver);
         console.log("Delete for everyone:", shouldDeleteForEveryone);
-        console.log("====================================");
+
 
         // Only participants in this conversation can delete this message.
         if (!isSender && !isReceiver) {
@@ -661,6 +659,66 @@ const uploadFile = async (req, res) => {
     }
 };
 
+const uploadAudio = async (req, res) => {
+    try {
+        const { senderId, receiverId } = req.body;
+
+        if (
+            !senderId ||
+            !receiverId ||
+            !mongoose.Types.ObjectId.isValid(senderId) ||
+            !mongoose.Types.ObjectId.isValid(receiverId)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Valid senderId and receiverId are required",
+            });
+        }
+
+        if (!req.file) {
+            return res.status(400).json({
+                success: false,
+                message: "Audio file is required",
+            });
+        }
+
+        const message = await Message.create({
+            senderId,
+            receiverId,
+            text: "",
+            messageType: "audio",
+            attachment: {
+                url: `/uploads/audio/${req.file.filename}`,
+                type: req.file.mimetype,
+                name: req.file.originalname,
+                size: req.file.size,
+            },
+        });
+
+        const savedMessage = await Message.findById(message._id)
+            .populate("senderId", "name email")
+            .populate("receiverId", "name email");
+
+        const io = getIO();
+
+        if (io) {
+            emitMessageToUsers(io, senderId, receiverId, savedMessage);
+        }
+
+        return res.status(201).json({
+            success: true,
+            message: "Audio uploaded successfully",
+            data: savedMessage,
+        });
+    } catch (err) {
+        console.error("Audio upload error:", err);
+
+        return res.status(500).json({
+            success: false,
+            message: err.message || "Audio upload failed",
+        });
+    }
+};
 // Upload multiple files
 const uploadMultipleFiles = async (req, res) => {
     try {
@@ -736,6 +794,7 @@ module.exports = {
     updateMessage,
     upload,
     uploadFile,
+    uploadAudio,
     uploadMultipleFiles,
     deleteMessage,
     getChatHistory,

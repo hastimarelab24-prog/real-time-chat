@@ -781,163 +781,163 @@ function initializeSocket(server) {
             }
         });
 
-// ADD PARTICIPANTS TO PRIVATE VIDEO/VOICE CALL
+        // ADD PARTICIPANTS TO PRIVATE VIDEO/VOICE CALL
 
 
-socket.on("invite-call-participants", async (data = {}, ack) => {
-    const respond = (result) => {
-        if (typeof ack === "function") {
-            ack(result);
-        }
-    };
+        socket.on("invite-call-participants", async (data = {}, ack) => {
+            const respond = (result) => {
+                if (typeof ack === "function") {
+                    ack(result);
+                }
+            };
 
-    console.log("INVITE PARTICIPANTS EVENT RECEIVED");
-    console.log("Socket ID:", socket.id);
-    console.log("Socket User ID:", socket.userId);
-    console.log("Request:", data);
+            console.log("INVITE PARTICIPANTS EVENT RECEIVED");
+            console.log("Socket ID:", socket.id);
+            console.log("Socket User ID:", socket.userId);
+            console.log("Request:", data);
 
-    try {
-        const userId = String(
-            socket.userId || socket.data?.userId || ""
-        );
+            try {
+                const userId = String(
+                    socket.userId || socket.data?.userId || ""
+                );
 
-        const callId = String(data.callId || "");
+                const callId = String(data.callId || "");
 
-        const participantIds = Array.isArray(data.participantIds)
-            ? [...new Set(data.participantIds.map((id) => String(id).trim()))]
-            : [];
+                const participantIds = Array.isArray(data.participantIds)
+                    ? [...new Set(data.participantIds.map((id) => String(id).trim()))]
+                    : [];
 
-        // 1. Validate the logged-in user.
-        if (!mongoose.Types.ObjectId.isValid(userId)) {
-            console.log("INVITE FAILED: Socket user is not joined.");
+                // 1. Validate the logged-in user.
+                if (!mongoose.Types.ObjectId.isValid(userId)) {
+                    console.log("INVITE FAILED: Socket user is not joined.");
 
-            return respond({
-                success: false,
-                message: "Socket user is not authenticated. Please reconnect.",
-            });
-        }
+                    return respond({
+                        success: false,
+                        message: "Socket user is not authenticated. Please reconnect.",
+                    });
+                }
 
-        // 2. Validate the call.
-        const call = activeCalls.get(callId);
+                // 2. Validate the call.
+                const call = activeCalls.get(callId);
 
-        if (!call) {
-            console.log("INVITE FAILED: Call not found:", callId);
+                if (!call) {
+                    console.log("INVITE FAILED: Call not found:", callId);
 
-            return respond({
-                success: false,
-                message: "Active call not found. Please restart the call.",
-            });
-        }
+                    return respond({
+                        success: false,
+                        message: "Active call not found. Please restart the call.",
+                    });
+                }
 
-        if (!call.acceptedAt || call.status !== "accepted") {
-            return respond({
-                success: false,
-                message: "Please connect the call before inviting users.",
-            });
-        }
+                if (!call.acceptedAt || call.status !== "accepted") {
+                    return respond({
+                        success: false,
+                        message: "Please connect the call before inviting users.",
+                    });
+                }
 
-        if (!call.participants?.has(userId)) {
-            return respond({
-                success: false,
-                message: "You are not a participant in this call.",
-            });
-        }
+                if (!call.participants?.has(userId)) {
+                    return respond({
+                        success: false,
+                        message: "You are not a participant in this call.",
+                    });
+                }
 
-        if (!participantIds.length) {
-            return respond({
-                success: false,
-                message: "Please select at least one user.",
-            });
-        }
+                if (!participantIds.length) {
+                    return respond({
+                        success: false,
+                        message: "Please select at least one user.",
+                    });
+                }
 
-        // 3. Get the inviter's details.
-        const inviter = await User.findById(userId)
-            .select("name username")
-            .lean();
+                // 3. Get the inviter's details.
+                const inviter = await User.findById(userId)
+                    .select("name username")
+                    .lean();
 
-        if (!inviter) {
-            return respond({
-                success: false,
-                message: "Your user account was not found.",
-            });
-        }
+                if (!inviter) {
+                    return respond({
+                        success: false,
+                        message: "Your user account was not found.",
+                    });
+                }
 
-        const invited = [];
-        const unavailable = [];
+                const invited = [];
+                const unavailable = [];
 
-        // 4. Validate each selected participant.
-        for (const participantId of participantIds) {
-            if (
-                !mongoose.Types.ObjectId.isValid(participantId) ||
-                participantId === userId ||
-                call.participants.has(participantId) ||
-                call.invitedParticipants?.has(participantId)
-            ) {
-                unavailable.push(participantId);
-                continue;
+                // 4. Validate each selected participant.
+                for (const participantId of participantIds) {
+                    if (
+                        !mongoose.Types.ObjectId.isValid(participantId) ||
+                        participantId === userId ||
+                        call.participants.has(participantId) ||
+                        call.invitedParticipants?.has(participantId)
+                    ) {
+                        unavailable.push(participantId);
+                        continue;
+                    }
+
+                    const userExists = await User.exists({
+                        _id: participantId,
+                    });
+
+                    if (!userExists) {
+                        unavailable.push(participantId);
+                        continue;
+                    }
+
+                    // Your onlineUsers map stores Set(socket IDs).
+                    const userSockets = onlineUsers.get(participantId);
+
+                    if (!userSockets || userSockets.size === 0) {
+                        unavailable.push(participantId);
+                        continue;
+                    }
+
+                    // 5. Register invitation.
+                    call.invitedParticipants.add(participantId);
+
+                    // 6. Notify the invited user's personal room.
+                    io.to(participantId).emit("incoming-call-invite", {
+                        callId,
+                        from: userId,
+                        callerName:
+                            inviter.name || inviter.username || "User",
+                        callType: call.callType,
+                    });
+
+                    invited.push(participantId);
+
+                    console.log("INVITATION SENT:", {
+                        callId,
+                        from: userId,
+                        to: participantId,
+                    });
+                }
+
+                const result = {
+                    success: true,
+                    invited,
+                    unavailable,
+                    message: invited.length
+                        ? "Invitation sent successfully."
+                        : "No eligible online users found.",
+                };
+
+                console.log("INVITATION RESULT:", result);
+
+                // 7. Send acknowledgement to the frontend.
+                return respond(result);
+
+            } catch (error) {
+                console.error("INVITE PARTICIPANTS ERROR:", error);
+
+                return respond({
+                    success: false,
+                    message: error.message || "Unable to invite participants.",
+                });
             }
-
-            const userExists = await User.exists({
-                _id: participantId,
-            });
-
-            if (!userExists) {
-                unavailable.push(participantId);
-                continue;
-            }
-
-            // Your onlineUsers map stores Set(socket IDs).
-            const userSockets = onlineUsers.get(participantId);
-
-            if (!userSockets || userSockets.size === 0) {
-                unavailable.push(participantId);
-                continue;
-            }
-
-            // 5. Register invitation.
-            call.invitedParticipants.add(participantId);
-
-            // 6. Notify the invited user's personal room.
-            io.to(participantId).emit("incoming-call-invite", {
-                callId,
-                from: userId,
-                callerName:
-                    inviter.name || inviter.username || "User",
-                callType: call.callType,
-            });
-
-            invited.push(participantId);
-
-            console.log("INVITATION SENT:", {
-                callId,
-                from: userId,
-                to: participantId,
-            });
-        }
-
-        const result = {
-            success: true,
-            invited,
-            unavailable,
-            message: invited.length
-                ? "Invitation sent successfully."
-                : "No eligible online users found.",
-        };
-
-        console.log("INVITATION RESULT:", result);
-
-        // 7. Send acknowledgement to the frontend.
-        return respond(result);
-
-    } catch (error) {
-        console.error("INVITE PARTICIPANTS ERROR:", error);
-
-        return respond({
-            success: false,
-            message: error.message || "Unable to invite participants.",
         });
-    }
-});
 
 
         socket.on("accept-group-call-invite", async (data = {}, ack) => {
@@ -981,7 +981,7 @@ socket.on("invite-call-participants", async (data = {}, ack) => {
                     if (existingUserId === userId) continue;
 
                     io.to(existingUserId).emit(
-                        "group-call-participant-joined",
+                        "private-call-participant-joined",
                         {
                             callId,
                             participant,
@@ -1110,44 +1110,47 @@ socket.on("invite-call-participants", async (data = {}, ack) => {
             });
         });
 
-        socket.on("end-call", async (data = {}) => {
+        socket.on("end-call", async ({ callId } = {}) => {
             try {
-                const { to, callId } = data;
-                const call = activeCalls.get(callId);
+                const userId = String(socket.userId || "");
+                const call = activeCalls.get(String(callId));
 
-                if (!socket.userId || !call) return;
-                const isCaller = String(call.from) === String(socket.userId);
-                const isReceiver = String(call.to) === String(socket.userId)
-                if (!isCaller && !isReceiver) return;
-                const expectedPeer = isCaller ? call.to : call.from;
-                if (String(to) !== String(expectedPeer)) return;
+                if (!call || !call.participants?.has(userId)) return;
+
                 clearCallTimer(call);
-                // if (String(to) !== (isCaller ? call.to : call.from)) return;
-                // if (call.timer) clearTimeout(call.timer);
+
                 const endedAt = new Date();
-                const duration = call.acceptedAt ? Math.max(0, Math.floor((endedAt.getTime() - call.acceptedAt.getTime()) / 1000)) : 0
+
+                const duration = call.acceptedAt
+                    ? Math.max(
+                        0,
+                        Math.floor(
+                            (endedAt.getTime() - call.acceptedAt.getTime()) / 1000
+                        )
+                    )
+                    : 0;
+
                 await updateCallHistory(call, {
                     callStatus: call.acceptedAt ? "completed" : "cancelled",
                     callDuration: duration,
-                    callEndedAt: endedAt
+                    callEndedAt: endedAt,
                 });
 
-                //  await updateCallHistory(call,{
-                //     callStatus:call.acceptedAt ? "completed" :"cancelled",callDuration:duration,callEndedAt:endedAt
-                //  })
-                io.to(String(to)).emit("call-ended", {
-                    from: socket.userId,
-                    callId
-                });
-                activeCalls.delete(callId);
-                console.log("call ended", callId);
+                for (const participantId of call.participants) {
+                    if (participantId !== userId) {
+                        io.to(participantId).emit("call-ended", {
+                            from: userId,
+                            callId,
+                        });
+                    }
+                }
 
-            } catch (err) {
-                console.error("end call error", err);
+                activeCalls.delete(String(callId));
 
+            } catch (error) {
+                console.error("End call error:", error);
             }
         });
-
 
         // DISCONNECT / OFFLINE
         socket.on("disconnect", async () => {

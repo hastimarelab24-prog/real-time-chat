@@ -1,111 +1,55 @@
-
 const multer = require("multer");
 const path = require("path");
 const fs = require("fs");
 
-// Upload folders
 const imageUploadPath = path.join(__dirname, "../uploads/images");
 const fileUploadPath = path.join(__dirname, "../uploads/files");
+const audioUploadPath = path.join(__dirname, "../uploads/audio");
 
-fs.mkdirSync(imageUploadPath, { recursive: true });
-fs.mkdirSync(fileUploadPath, { recursive: true });
+[imageUploadPath, fileUploadPath, audioUploadPath].forEach((folder) => {
+  fs.mkdirSync(folder, { recursive: true });
+});
 
-// Allowed image types
-const allowedImageTypes = [
-    "image/jpeg",
-    "image/jpg",
-    "image/png",
-    "image/webp",
-    "image/gif"
-];
+// Common storage
+const storage = (destinationPath) =>
+  multer.diskStorage({
+    destination: (req, file, cb) => {
+      cb(null, destinationPath);
+    },
+    filename: (req, file, cb) => {
+      const uniqueName =
+        Date.now() + "-" + Math.round(Math.random() * 1e9);
+      cb(null, uniqueName + path.extname(file.originalname));
+    },
+  });
 
-// Allowed document types
-const allowedFileTypes = [
-    "application/pdf",
-    "application/msword",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/vnd.ms-excel",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "application/vnd.ms-powerpoint",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "text/plain",
-    "application/zip",
-    "application/x-zip-compressed"
-];
-
-// Generate unique file name
-const storage = (destinationPath) => {
-    return multer.diskStorage({
-        destination: (req, file, cb) => {
-            cb(null, destinationPath);
-        },
-
-        filename: (req, file, cb) => {
-            const uniqueName =
-                `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-
-            const extension =
-                path.extname(file.originalname).toLowerCase();
-
-            cb(null, uniqueName + extension);
-        }
-    });
-};
-
-// Image upload middleware
+// Image upload
 const imageUpload = multer({
-    storage: storage(imageUploadPath),
-
-    limits: {
-        fileSize: 5 * 1024 * 1024
-    },
-
-    fileFilter: (req, file, cb) => {
-        if (allowedImageTypes.includes(file.mimetype)) {
-            return cb(null, true);
-        }
-
-        cb(new Error("Only JPG, JPEG, PNG, WEBP and GIF images are allowed"));
-    }
+  storage: storage(imageUploadPath),
+  limits: { fileSize: 5 * 1024 * 1024 },
 });
 
-// Single document upload middleware
+// Single file upload
 const fileUpload = multer({
-    storage: storage(fileUploadPath),
-
-    limits: {
-        fileSize: 10 * 1024 * 1024
-    },
-
-    fileFilter: (req, file, cb) => {
-        if (allowedFileTypes.includes(file.mimetype)) {
-            return cb(null, true);
-        }
-
-        cb(new Error("Only PDF, DOC, DOCX, XLS, XLSX, PPT, PPTX, TXT and ZIP files are allowed"));
-    }
+  storage: storage(fileUploadPath),
+  limits: { fileSize: 10 * 1024 * 1024 },
 });
 
-// Multiple document upload middleware
+// Multiple file upload
 const multipleFileUpload = multer({
-    storage: storage(fileUploadPath),
+  storage: storage(fileUploadPath),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
 
-    limits: {
-        fileSize: 10 * 1024 * 1024,
-        files: 5
-    },
-
-    fileFilter: (req, file, cb) => {
-        if (allowedFileTypes.includes(file.mimetype)) {
-            return cb(null, true);
-        }
-
-        cb(new Error("Invalid document file type"));
-    }
+// Audio upload
+const audioUpload = multer({
+  storage: storage(audioUploadPath),
+  limits: { fileSize: 10 * 1024 * 1024 },
 });
 
 module.exports = {
-    imageUpload,
-    fileUpload,
-    multipleFileUpload
+  imageUpload,
+  fileUpload,
+  multipleFileUpload,
+  audioUpload,
 };

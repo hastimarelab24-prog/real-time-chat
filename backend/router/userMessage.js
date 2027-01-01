@@ -1,104 +1,62 @@
-
 const express = require("express");
 const router = express.Router();
 
-
-// CONTROLLERS
 const {
-    createMessage,
-    chatUser,
-    updateMessage,
-    getChatHistory,
-    deleteMessage,
-    statsMessage,
-    upload: uploadMessage,
-    uploadFile,
-    uploadMultipleFiles,
-    replyToMessage,
+  createMessage,
+  chatUser,
+  updateMessage,
+  getChatHistory,
+  deleteMessage,
+  statsMessage,
+  upload: uploadMessage,
+  uploadFile,
+  uploadAudio,
+  uploadMultipleFiles,
+  replyToMessage,
 } = require("../controllers/useMessage");
 
-
-// FILE UPLOAD MIDDLEWARE
-
 const {
-    imageUpload,
-    fileUpload,
-    multipleFileUpload,
+  imageUpload,
+  fileUpload,
+  multipleFileUpload,
+  audioUpload,
 } = require("../Middleware/fileUpload");
 
-
-// MESSAGE STATISTICS
-// GET /api/messages/stats/summary
-
+// Message statistics
 router.get("/stats/summary", statsMessage);
 
-
-// CHAT HISTORY
-// GET /api/messages/history/:userId/:receiverId
-
+// Private chat history
 router.get("/history/:userId/:receiverId", getChatHistory);
 
+// Image upload
+router.post("/upload", imageUpload.single("image"), uploadMessage);
 
-// IMAGE UPLOAD
-// POST /api/messages/upload
+// Single file upload
+router.post("/upload-file", fileUpload.single("file"), uploadFile);
 
+// Audio upload
+router.post("/upload-audio", audioUpload.single("audio"), uploadAudio);
+
+// Multiple files upload
 router.post(
-    "/upload",
-    imageUpload.single("image"),
-    uploadMessage
+  "/upload-multiple-files",
+  multipleFileUpload.array("files", 5),
+  uploadMultipleFiles
 );
 
-
-// SINGLE FILE UPLOAD
-// POST /api/messages/upload-file
-
-router.post(
-    "/upload-file",
-    fileUpload.single("file"),
-    uploadFile
-);
-
-
-// MULTIPLE FILE UPLOAD
-// POST /api/messages/upload-multiple-files
-
-router.post(
-    "/upload-multiple-files",
-    multipleFileUpload.array("files", 5),
-    uploadMultipleFiles
-);
-
-
-// REPLY TO MESSAGE
-// POST /api/messages/:messageId/reply
-
+// Reply to message
 router.post("/:messageId/reply", replyToMessage);
 
-
-// GET PRIVATE CHAT
-// GET /api/messages/:user1/:user2
-
+// Get private chat
 router.get("/:user1/:user2", chatUser);
 
-
-// CREATE TEXT MESSAGE
-// POST /api/messages
-
+// Create text message
 router.post("/", createMessage);
 
-
-// UPDATE MESSAGE
-// PUT /api/messages/:id
-
+// Update message
 router.put("/:id", updateMessage);
 
-
-// DELETE MESSAGE
-// DELETE /api/messages/:id
-
+// Delete message
 router.delete("/:id", deleteMessage);
-
-
-// EXPORT ROUTER
 
 module.exports = router;
