@@ -18,6 +18,7 @@ const MessageList = ({
   onMessageDoubleClick,
   onScrollToMessage,
   isGroup = false,
+  translatedMessages={},
 }) => {
   const bottomRef = useRef(null);
 
@@ -30,7 +31,7 @@ const MessageList = ({
 
   if (loading) {
     return (
-      <section className="flex flex-1 items-center justify-center overflow-y-auto bg-slate-50 p-5">
+      <section className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto bg-slate-50 p-5">
         <p className="text-sm text-slate-400">Loading messages...</p>
       </section>
     );
@@ -92,7 +93,7 @@ const MessageList = ({
               }`}
             >
               <div
-                className={`flex max-w-[180] flex-col sm:max-w-[75%] lg:max-w-[65%] ${
+                className={`flex min-h-full max-w-[20 0]   flex-col sm:max-w-[75%] lg:max-w-[65%] ${
                   isOwnMessage ? "items-end" : "items-start"
                 }`}
               >
@@ -120,6 +121,7 @@ const MessageList = ({
                   onReact={onReact}
                   onDoubleClick={onMessageDoubleClick}
                   isGroup={isGroup}
+                  translatedText ={translatedMessages[String(messageId)] || ""}
                 />
               </div>
             </div>

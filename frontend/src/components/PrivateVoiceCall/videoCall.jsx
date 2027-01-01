@@ -2,6 +2,7 @@ import React, {
   useState,
   useRef,
   useEffect,
+  useImperativeHandle,
   useCallback,
 } from "react";
 import AddCall from "./AddCall";
@@ -62,13 +63,13 @@ const RemoteMedia = ({ stream, video, name }) => {
   );
 };
 
-const VideoCall = ({
+const VideoCall = React.forwardRef(({
   socket,
   currentUser,
   receiverId,
   receiverName = "Contact",
   contacts = [],
-}) => {
+}, ref) => {
   const [callStatus, setCallStatus] = useState("idle");
   const [incomingCall, setIncomingCall] = useState(null);
   const [incomingInvite, setIncomingInvite] = useState(null);
@@ -99,9 +100,9 @@ const VideoCall = ({
 
   const myUserId = String(
     currentUser?.id ||
-      currentUser?._id ||
-      localStorage.getItem("userId") ||
-      ""
+    currentUser?._id ||
+    localStorage.getItem("userId") ||
+    ""
   );
 
   const setStatus = useCallback((status) => {
@@ -126,10 +127,10 @@ const VideoCall = ({
         video:
           type === "video"
             ? {
-                facingMode: "user",
-                width: { ideal: 640 },
-                height: { ideal: 480 },
-              }
+              facingMode: "user",
+              width: { ideal: 640 },
+              height: { ideal: 480 },
+            }
             : false,
       });
     } catch (error) {
@@ -330,57 +331,56 @@ const VideoCall = ({
 
   // Original one-to-one outgoing call.
   const startCall = async (type) => {
-    if (statusRef.current !== "idle") return;
-
-    const targetUserId = String(receiverId || "");
-
-    if (!myUserId || !targetUserId) {
-      alert("User information is missing.");
-      return;
-    }
-
-    if (myUserId === targetUserId) {
-      alert("You cannot call yourself.");
-      return;
-    }
-
-    if (!socket?.connected) {
-      alert("Socket disconnected. Please reconnect.");
-      socket?.connect();
-      return;
-    }
-
     try {
-      setStatus("calling");
-      setCallType(type);
+      if (!socket || !socket.connected) {
+        alert("Socket is not connected");
+        return;
+      }
+
+      const myId = String(
+        currentUser?.id ||
+        currentUser?._id ||
+        localStorage.getItem("userId") ||
+        ""
+      );
+
+      const targetId = String(receiverId || "");
+
+      if (!myId || !targetId || myId === targetId) {
+        alert("Invalid user information");
+        return;
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: type === "video",
+      });
+
+      localStreamRef.current = stream;
+
+      const callId = `${myId}-${targetId}-${Date.now()}`;
+
+      callIdRef.current = callId;
       callTypeRef.current = type;
 
-      const stream = await getMedia(type);
-      localStreamRef.current = stream;
-      attachLocalMedia();
-
-      const newCallId =
-        `${myUserId}-${targetUserId}-${Date.now()}`;
-
-      callIdRef.current = newCallId;
-      peerUserRef.current = targetUserId;
-
-      setParticipants([myUserId, targetUserId]);
-
       socket.emit("call-user", {
-        to: targetUserId,
-        callId: newCallId,
+        callId,
+        to: targetId,
+        from: myId,
         callType: type,
-        callerName: currentUser?.name || "Unknown User",
       });
+
+      setCallType(type);
+      setCallStatus("calling");
     } catch (error) {
-      console.error("Start call error:", error);
-      alert(error.message || "Unable to start call.");
-      resetCall();
+      console.error("START CALL ERROR:", error);
+      alert(error.message || "Unable to start call");
     }
   };
-
-  // Accept original one-to-one call.
+  useImperativeHandle(ref, () => ({
+    startVoiceCall: () => startCall("audio"),
+    startVideoCall: () => startCall("video"),
+  }));
   const acceptCall = async () => {
     if (!incomingCall) return;
 
@@ -432,86 +432,47 @@ const VideoCall = ({
 
   // Accept a new participant invitation into an already-running call.
   const acceptInvite = async () => {
-    if (!incomingInvite || !socket?.connected) return;
-
-    const invite = incomingInvite;
-
     try {
-      const stream = await getMedia(invite.callType || "video");
+      if (!incomingInvite?.callId) {
+        alert("Invalid call invitation.");
+        return;
+      }
+
+      // Get call type from invitation
+      const type = incomingInvite.callType || "audio";
+
+      const stream = await getMedia(type);
+
+      if (!stream) {
+        throw new Error("Unable to access microphone or camera.");
+      }
 
       localStreamRef.current = stream;
-      callIdRef.current = String(invite.callId);
-      callTypeRef.current = invite.callType || "video";
-      peerUserRef.current = String(invite.from);
+      attachLocalMedia(stream);
 
-      setCallType(callTypeRef.current);
-      setIncomingInvite(null);
-      setStatus("connecting");
+      callIdRef.current = incomingInvite.callId;
+      callTypeRef.current = type;
 
-      attachLocalMedia();
+      setCallType(type);
+      setCallStatus("connected");
 
-      socket.timeout(10000).emit(
+      socket.emit(
         "accept-group-call-invite",
         {
-          callId: invite.callId,
-          name: currentUser?.name || currentUser?.username || "Participant",
+          callId: incomingInvite.callId,
         },
-        async (error, response) => {
-          if (error || !response?.success) {
-            console.error("Accept invite failed:", error || response);
-            alert(
-              response?.message ||
-                "Unable to join this call. Please try again."
-            );
-            resetCall();
-            return;
-          }
-
-          const existingIds = [
-            ...new Set(
-              (response.participants || [])
-                .map(String)
-                .filter((id) => id && id !== myUserId)
-            ),
-          ];
-
-          setParticipants([
-            myUserId,
-            ...existingIds,
-          ]);
-
-          // The joining participant initiates one peer connection
-          // to each person already in the call.
-          for (const participantId of existingIds) {
-            try {
-              const peer = createPeer(
-                participantId,
-                invite.callId,
-                "mesh"
-              );
-
-              const offer = await peer.createOffer();
-              await peer.setLocalDescription(offer);
-
-              socket.emit("private-mesh-offer", {
-                to: participantId,
-                callId: invite.callId,
-                offer,
-              });
-            } catch (peerError) {
-              console.error(
-                "Could not connect to participant:",
-                participantId,
-                peerError
-              );
-            }
+        (response) => {
+          if (!response?.success) {
+            console.error("Accept invitation failed:", response?.message);
+            alert(response?.message || "Unable to join call.");
           }
         }
       );
+
+      setIncomingInvite(null);
     } catch (error) {
-      console.error("Join call error:", error);
-      alert(error.message || "Unable to join call.");
-      resetCall();
+      console.error("Accept invite error:", error);
+      alert(error.message || "Unable to accept call.");
     }
   };
 
@@ -527,8 +488,8 @@ const VideoCall = ({
 
   // Invite additional users.
   const handleAddParticipants = async (selectedUserIds) => {
-    if(!socket){
-        throw new Error("socket instance not found")
+    if (!socket) {
+      throw new Error("socket instance not found")
     }
     if (!socket?.connected) {
       throw new Error("Socket disconnected. Please reconnect.");
@@ -561,13 +522,13 @@ const VideoCall = ({
 
     setAddingParticipants(true);
     const request = {
-        callId:String(callIdRef.current),
-        participantIds:validIds,
+      callId: String(callIdRef.current),
+      participantIds: validIds,
     }
-    console.log("invitation request",request);
-    console.log("socket id",socket.id);
-    console.log("socket connected",socket.connected);
-    
+    console.log("invitation request", request);
+    console.log("socket id", socket.id);
+    console.log("socket connected", socket.connected);
+
     try {
       const response = await new Promise((resolve, reject) => {
         socket.timeout(20000).emit(
@@ -613,7 +574,6 @@ const VideoCall = ({
 
   const endCall = () => {
     if (callIdRef.current && socket?.connected) {
-      // The backend will notify every participant in this call.
       socket.emit("end-call", {
         callId: callIdRef.current,
       });
@@ -1003,7 +963,7 @@ const VideoCall = ({
   return (
     <div className="video-call-component">
       {/* Initial private call buttons */}
-      <div className="video-call-buttons">
+      {/* <div className="video-call-buttons">
         <button
           type="button"
           onClick={() => startCall("audio")}
@@ -1021,7 +981,7 @@ const VideoCall = ({
         >
           📹 Video Call
         </button>
-      </div>
+      </div> */}
 
       {/* Original one-to-one incoming call */}
       {incomingCall && callStatus === "ringing" && (
@@ -1113,11 +1073,10 @@ const VideoCall = ({
 
               <div className="text-right">
                 <span
-                  className={`text-sm font-medium ${
-                    callStatus === "connected"
-                      ? "text-green-400"
-                      : "text-yellow-400"
-                  }`}
+                  className={`text-sm font-medium ${callStatus === "connected"
+                    ? "text-green-400"
+                    : "text-yellow-400"
+                    }`}
                 >
                   ● {callStatus}
                 </span>
@@ -1197,9 +1156,8 @@ const VideoCall = ({
               <button
                 type="button"
                 onClick={toggleMute}
-                className={`rounded-full px-5 py-3 text-sm font-semibold text-white ${
-                  isMuted ? "bg-yellow-600" : "bg-gray-700"
-                }`}
+                className={`rounded-full px-5 py-3 text-sm font-semibold text-white ${isMuted ? "bg-yellow-600" : "bg-gray-700"
+                  }`}
               >
                 {isMuted ? "🔇 Unmute" : "🎙 Mute"}
               </button>
@@ -1217,9 +1175,8 @@ const VideoCall = ({
                 <button
                   type="button"
                   onClick={toggleCamera}
-                  className={`rounded-full px-5 py-3 text-sm font-semibold text-white ${
-                    isCameraOff ? "bg-yellow-600" : "bg-gray-700"
-                  }`}
+                  className={`rounded-full px-5 py-3 text-sm font-semibold text-white ${isCameraOff ? "bg-yellow-600" : "bg-gray-700"
+                    }`}
                 >
                   {isCameraOff ? "📷 Camera On" : "📷 Camera Off"}
                 </button>
@@ -1246,7 +1203,8 @@ const VideoCall = ({
         loading={addingParticipants}
       />
     </div>
-  );
-};
+  )
+}
+);
 
 export default VideoCall;

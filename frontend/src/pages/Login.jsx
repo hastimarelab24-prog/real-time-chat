@@ -7,12 +7,14 @@ import socket from "../services/socket";
 function Login() {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
+    const [loading,setLoading] = useState(false)
     const navigate = useNavigate("")
 
     const handleSubmit = async (e) => {
         e.preventDefault();
 
         try {
+            setLoading(true)
             const response = await API.post(
                 "/users/login",
                 {
@@ -21,26 +23,25 @@ function Login() {
                 }
             );
             console.log("login response",response.data);
+            const user = response.data.user;
+            const userId = user?.id || user?._id;
             
-            if(response.data.success && response.data.user?.id){
+            if(response.data.success && userId){
                 // save mongoDb user Id
-                localStorage.setItem("userId",response.data.user.id);
+                localStorage.setItem("userId",String(userId));
                 // save username
-                localStorage.setItem("username",response.data.user.name);
+                localStorage.setItem("username",user.name || user.fullName || "User");
                 // save token only if backend provided one 
                 if(response.data.token){
-                   localStorage.setItem("token",response.data.token || "");
+                   localStorage.setItem("token",response.data.token );
                }
                alert("login successfully")
                 // navigate to home
-                navigate("/")
+                navigate("/chat",{replace:true})
+            }else{
+                alert(response.data?.message || "Invalid login response")
             }
-
-
             console.log("Login Success:", response.data);
-
-          
-
         } catch (err) {
             console.log(
                 "Login Error:",
@@ -51,6 +52,8 @@ function Login() {
                 err.response?.data?.message ||
                 "Login failed"
             );
+        }finally{
+            setLoading(false)
         }
     };
 
@@ -75,8 +78,8 @@ function Login() {
                     required
                 />
 
-                <button type="submit">
-                    Login
+                <button type="submit" disabled={loading}>
+                    {loading ? "Logging in...":"Login"}
                 </button>
             </form>
         </div>

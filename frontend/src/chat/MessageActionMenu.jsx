@@ -5,6 +5,7 @@ import {
   LuPencil,
   LuTrash2,
   LuX,
+  LuLanguages,
   LuShieldAlert,
 } from "react-icons/lu";
 import { getSenderId } from "../utils/chatUtils";
@@ -15,6 +16,7 @@ const MessageActionMenu = ({
   senderId,
   onReply,
   onEdit,
+  onTranslate,
   onDelete,
   onClose,
 }) => {
@@ -29,6 +31,7 @@ const MessageActionMenu = ({
     message.isDeleted || message.deletedForEveryone;
 
   const isCall = message.messageType === "call";
+  const messageText = typeof message.text === "string" ? message.text.trim() :""
 
   return (
     <div
@@ -66,6 +69,17 @@ const MessageActionMenu = ({
           </button>
         )}
 
+        {/* transalte  */}
+        {!isDeleted && !isCall && messageText && (
+          <button
+            type="button"
+            onClick={() => onTranslate?.(message)}
+            className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm font-medium text-slate-700 transition hover:bg-violet-50 hover:text-violet-700"
+          >
+            <LuLanguages size={18} />
+            Translate message
+          </button>
+        )}
         {/* Edit */}
         {isMine && !isDeleted && !isCall && (
           <button

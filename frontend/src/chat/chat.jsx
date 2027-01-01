@@ -6,7 +6,7 @@ import React, {
   useState,
 } from "react";
 
-import { useNavigate, useParams } from "react-router-dom";
+import { data, useNavigate, useParams } from "react-router-dom";
 import API from "../services/api";
 import socket from "../services/socket";
 import PrivateCall from "../components/PrivateVoiceCall/videoCall";
@@ -45,6 +45,7 @@ const ALLOWED_FILES = [
 ];
 
 const Chat = () => {
+  const [translatedMessages, setTranslatedMessages] = useState({});
   const { chatId } = useParams();
   const navigate = useNavigate();
 
@@ -65,6 +66,7 @@ const Chat = () => {
   const [groupMessages, setGroupMessages] = useState([]);
   const [groupMessage, setGroupMessage] = useState("");
   const [groupLoading, setGroupLoading] = useState(false);
+  const [uploadingAudio, setUploadingAudio] = useState(false)
 
   const receiverId = selectedGroup ? "" : chatId || "";
 
@@ -90,6 +92,92 @@ const Chat = () => {
 
   const [uploadingImage, setUploadingImage] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [showTranslate, setShowTranslate] = useState(false);
+  const [translationMessage, setTranslationMessage] = useState(null);
+  const [translatedText, setTranslatedText] = useState("");
+const [targetLanguage, setTargetLanguage] = useState("en");
+  const [translating, setTranslating] = useState(false);
+  const [translatingid, setTranslatingId] = useState(false);
+
+const handleTranslate = (message) => {
+  if (!message) return;
+
+  const originalText = getMessageText(message);
+
+  if (!originalText?.trim()) {
+    setError("No text available to translate.");
+    return;
+  }
+
+  setTranslationMessage(message);
+  setTranslatedText("");
+  setTargetLanguage("en");
+  setShowTranslate(true);
+
+  closeMessageMenu();
+};
+
+const handleRunTranslation = async () => {
+  const originalText = getMessageText(translationMessage);
+
+  if (!originalText?.trim()) {
+    setError("Message text is empty.");
+    return;
+  }
+
+  if (!targetLanguage) {
+    setError("Please select a language.");
+    return;
+  }
+
+  try {
+    setTranslating(true);
+
+    console.log("Selected language:", targetLanguage);
+    console.log("Message:", originalText);
+
+    const response = await fetch("http://localhost:5001/translate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        q: originalText,
+        source: "auto",
+        target: targetLanguage,
+        format: "text",
+      }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        result.error || result.message || "Translation failed."
+      );
+    }
+
+    if (!result.translatedText) {
+      throw new Error("Translated text not received.");
+    }
+
+    setTranslatedText(result.translatedText);
+
+    const messageId = getMessageId(translationMessage);
+
+    if (messageId) {
+      setTranslatedMessages((previous) => ({
+        ...previous,
+        [messageId]: result.translatedText,
+      }));
+    }
+  } catch (error) {
+    console.error("Translation error:", error);
+    setError(error.message || "Translation failed.");
+  } finally {
+    setTranslating(false);
+  }
+};
 
   const { getTheme, updateTheme } = useChatTheme();
 
@@ -191,11 +279,8 @@ const Chat = () => {
             : item
         )
       );
-    },
-    [setMessages]
+    }, [setMessages]
   );
-
-  // UPDATE MESSAGE REACTIONS
   // DECLARE BEFORE SOCKET USEEFFECT
   const updateMessageReactions = useCallback(
     (data) => {
@@ -208,9 +293,7 @@ const Chat = () => {
         console.error("Invalid reaction data:", data);
         return;
       }
-
       const messageId = String(data.messageId);
-
       if (data.groupId) {
         setGroupMessages((prev) =>
           prev.map((item) =>
@@ -1143,6 +1226,39 @@ const Chat = () => {
 
     event.target.value = "";
   };
+  const handleAudioSend = async (audioFile) => {
+    try {
+      if (!audioFile) {
+        console.error("Audio file not found");
+        return null;
+      }
+
+      const formData = new FormData();
+
+      formData.append("audio", audioFile);
+      formData.append("senderId", senderId);
+      formData.append("receiverId", receiverId);
+
+      const response = await API.post(
+        "/messages/upload-audio",
+        formData
+      );
+
+      console.log("AUDIO UPLOAD SUCCESS:", response.data);
+      console.log("Audio message data", JSON.stringify(response.data.data, null, 2));
+
+
+      return response.data;
+    } catch (err) {
+      console.error(
+        "AUDIO UPLOAD ERROR:",
+        err.response?.status,
+        err.response?.data || err.message
+      );
+
+      return null;
+    }
+  };
 
   // UPLOAD IMAGES
 
@@ -1481,6 +1597,7 @@ const Chat = () => {
   if (!senderId) {
     return null;
   }
+  const privateCallRef = useRef(null);
 
   // UI
 
@@ -1582,7 +1699,7 @@ const Chat = () => {
                 onReact={handleReactToMessage}
                 senderId={senderId}
                 isGroup={true}
-              />
+                translatedMessages={translatedMessages} />
 
               <MessageInput
                 message={groupMessage}
@@ -1620,9 +1737,12 @@ const Chat = () => {
                 onOpenSidebar={() => setIsMobileSidebarOpen(true)}
                 theme={theme}
                 onOpenTheme={() => setShowTheme(true)}
+                onVoiceCall={() => privateCallRef.current?.startVoiceCall()}
+                onVideoCall={() => privateCallRef.current?.startVideoCall()}
               />
 
               <PrivateCall
+                ref={privateCallRef}
                 socket={socket}
                 currentUser={{
                   id: senderId,
@@ -1650,7 +1770,7 @@ const Chat = () => {
                 onScrollToMessage={scrollToMessage}
                 onReact={handleReactToMessage}
                 isGroup={false}
-              />
+                translatedMessages={translatedMessages} />
 
               {/* Keep your existing image preview, file preview,
                 reply preview and edit preview JSX here.
@@ -1791,7 +1911,8 @@ const Chat = () => {
                 message={message}
                 setMessage={handleTyping}
                 onSend={handleSendMessage}
-                sending={sending}
+                onAudioSend={handleAudioSend}
+                sending={sending || uploadingAudio}
                 editingMessage={editingMessage}
                 onImageSelect={handleImageSelect}
                 onFileSelect={handleFileSelect}
@@ -1811,7 +1932,85 @@ const Chat = () => {
               onReply={handleReply}
               onEdit={handleEdit}
               onDelete={handleDelete}
+              onTranslate={handleTranslate}
             />
+          )}
+
+          {/* TRANSLATION POPUP */}
+          {showTranslate && translationMessage && (
+            <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4">
+
+              <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+
+                <div className="mb-5 flex items-center justify-between">
+                  <h2 className="text-lg font-bold text-slate-800">
+                    Translate Message
+                  </h2>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTranslate(false);
+                      setTranslationMessage(null);
+                      setTranslatedText("");
+                    }}
+                    className="text-2xl text-slate-400 hover:text-red-500"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <label className="mb-2 block text-sm font-semibold text-slate-700">
+                  Original Message
+                </label>
+
+                <div className="mb-5 rounded-xl bg-slate-100 p-4 text-sm text-slate-800">
+                  {getMessageText(translationMessage)}
+                </div>
+
+                <label className="mb-2 block text-sm font-semibold text-slate-700">
+                  Translate to
+                </label>
+
+                <select
+                  value={targetLanguage}
+                  onChange={(e) => setTargetLanguage(e.target.value)}
+                  className="mb-5 w-full rounded-xl border border-slate-300 p-3 outline-none focus:border-violet-500"
+                >
+                  <option value="gu">Gujarati</option>
+                  <option value="hi">Hindi</option>
+                  <option value="en">English</option>
+                  <option value="fr">French</option>
+                  <option value="es">Spanish</option>
+                  <option value="de">German</option>
+                  <option value="ja">Japanese</option>
+                  <option value="ar">Arabic</option>
+                  <option value="pt">Portuguese</option>
+                  <option value="ru">Russian</option>
+                </select>
+
+                <button
+                  type="button"
+                  disabled={translating}
+                  onClick={handleRunTranslation}
+                  className="w-full rounded-xl bg-violet-600 py-3 font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+                >
+                  {translating ? "Translating..." : "Translate"}
+                </button>
+
+                {translatedText && (
+                  <div className="mt-4 rounded-xl border border-violet-200 bg-violet-50 p-4">
+                    <p className="mb-2 text-xs font-bold text-violet-700">
+                      TRANSLATED MESSAGE
+                    </p>
+                    <p className="text-sm text-slate-800">
+                      {translatedText}
+                    </p>
+                  </div>
+                )}
+
+              </div>
+            </div>
           )}
 
           {showTheme && (
